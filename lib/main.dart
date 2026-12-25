@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -507,10 +509,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 8),
               ],
               if (title.isNotEmpty)
-                Text(
+                SelectableText(
                   title,
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: 16.5,
                     height: 1.45,
                     fontWeight: FontWeight.w600,
                     color: isNeo ? Colors.black : const Color(0xFF1E293B),
@@ -1366,6 +1368,40 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _quickSaveToCurrentEdu(String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+
+    JsonMap target = _currentEduNode;
+    if (target['type'] == 'folder') {
+      final children = target['children'] as List;
+      JsonMap? aiNote;
+      for (final c in children) {
+        final m = c as JsonMap;
+        if (m['type'] == 'note' && '${m['name']}'.toLowerCase() == 'ai notes') {
+          aiNote = m;
+          break;
+        }
+      }
+      if (aiNote == null) {
+        aiNote = {
+          'id': '${DateTime.now().millisecondsSinceEpoch}',
+          'name': 'AI Notes',
+          'type': 'note',
+          'pinned': false,
+          'items': <dynamic>[],
+        };
+        children.add(aiNote);
+      }
+      target = aiNote;
+    }
+
+    (target['items'] as List).add({'text': clean, 'imagePath': null});
+    await _saveEduData();
+    if (mounted) setState(() {});
+    _showToast('Saved to ${target['name']}');
+  }
+
   // ==================== TREE HELPERS FOR MOVE / COPY / ADD ====================
 
   JsonMap? _findNodeByNameRecursive(
@@ -1435,6 +1471,7 @@ class _HomeScreenState extends State<HomeScreen> {
         costNotes: _costNotes,
         eduRoot: _eduRoot,
         eduPath: _eduPath,
+        onQuickSaveEdu: _quickSaveToCurrentEdu,
         onCostOperations: (List<JsonMap> ops) async {
           DateTime? lastDate;
           for (final op in ops) {
@@ -1472,47 +1509,56 @@ class _HomeScreenState extends State<HomeScreen> {
           if (mode == 'add_edu') {
             final targetPath = (ai['target_path'] as List? ?? []).map((e) => '$e').toList();
             final newItems = (ai['new_items'] as List? ?? []).map((e) => '$e').toList();
-
-            JsonMap cursor = _eduRoot;
-            final List<JsonMap> newPath = [_eduRoot];
+            if (newItems.isEmpty) return;
 
             final cleanSegs = targetPath
                 .where((s) => s.trim().isNotEmpty && s.trim().toLowerCase() != 'home')
                 .toList();
 
-            for (int i = 0; i < cleanSegs.length; i++) {
-              final segName = cleanSegs[i].trim();
-              final isLast = (i == cleanSegs.length - 1);
-              if (cursor['type'] == 'folder') {
-                final children = cursor['children'] as List;
-                JsonMap? found;
-                for (final c in children) {
-                  final m = c as JsonMap;
-                  if ('${m['name']}'.toLowerCase() == segName.toLowerCase()) {
-                    found = m;
-                    break;
+            JsonMap cursor;
+            List<JsonMap> newPath;
+
+            if (cleanSegs.isEmpty) {
+              newPath = List<JsonMap>.from(_eduPath);
+              cursor = newPath.last;
+            } else {
+              cursor = _eduRoot;
+              newPath = [_eduRoot];
+
+              for (int i = 0; i < cleanSegs.length; i++) {
+                final segName = cleanSegs[i].trim();
+                final isLast = (i == cleanSegs.length - 1);
+                if (cursor['type'] == 'folder') {
+                  final children = cursor['children'] as List;
+                  JsonMap? found;
+                  for (final c in children) {
+                    final m = c as JsonMap;
+                    if ('${m['name']}'.toLowerCase() == segName.toLowerCase()) {
+                      found = m;
+                      break;
+                    }
                   }
+                  if (found == null) {
+                    found = isLast
+                        ? {
+                            'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
+                            'name': segName,
+                            'type': 'note',
+                            'pinned': false,
+                            'items': <dynamic>[],
+                          }
+                        : {
+                            'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
+                            'name': segName,
+                            'type': 'folder',
+                            'pinned': false,
+                            'children': <dynamic>[],
+                          };
+                    children.add(found);
+                  }
+                  cursor = found;
+                  newPath.add(cursor);
                 }
-                if (found == null) {
-                  found = isLast
-                      ? {
-                          'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
-                          'name': segName,
-                          'type': 'note',
-                          'pinned': false,
-                          'items': <dynamic>[],
-                        }
-                      : {
-                          'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
-                          'name': segName,
-                          'type': 'folder',
-                          'pinned': false,
-                          'children': <dynamic>[],
-                        };
-                  children.add(found);
-                }
-                cursor = found;
-                newPath.add(cursor);
               }
             }
 
@@ -2232,7 +2278,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-// ==================== MULTI-PROVIDER FAST AI CHAT SHEET ====================
+// ==================== ULTRA-FAST MULTI-PROVIDER AI CHAT SHEET ====================
 
 class _AIChatSheet extends StatefulWidget {
   final String apiKey;
@@ -2243,6 +2289,7 @@ class _AIChatSheet extends StatefulWidget {
   final JsonMap costNotes;
   final JsonMap eduRoot;
   final List<JsonMap> eduPath;
+  final Future<void> Function(String text) onQuickSaveEdu;
   final Future<void> Function(List<JsonMap> ops) onCostOperations;
   final Future<void> Function(JsonMap ai) onEduAction;
 
@@ -2255,6 +2302,7 @@ class _AIChatSheet extends StatefulWidget {
     required this.costNotes,
     required this.eduRoot,
     required this.eduPath,
+    required this.onQuickSaveEdu,
     required this.onCostOperations,
     required this.onEduAction,
   });
@@ -2264,66 +2312,699 @@ class _AIChatSheet extends StatefulWidget {
 }
 
 class _AIChatSheetState extends State<_AIChatSheet> {
+  final _httpClient = http.Client();
+  final _recorder = AudioRecorder();
   final _stt = SpeechToText();
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
 
-  bool _isListening = false;
+  // Voice State
+  bool _isRecording = false;
+  bool _isTranscribing = false;
   bool _isProcessing = false;
+  bool _usingSttFallback = false;
+  bool _hasCloudStt = true;
+  int _recordSeconds = 0;
+  double _ampLevel = 0.0;
+  Timer? _recordTimer;
+  Timer? _ampTimer;
+
+  // Live WebSocket Streaming State (Gemini Live Transcribe 1)
+  WebSocket? _ws;
+  StreamSubscription? _wsSub;
+  StreamSubscription<Uint8List>? _pcmSub;
+  final List<Uint8List> _pendingPcm = [];
+  final BytesBuilder _pcmBackupBuffer = BytesBuilder(copy: false);
+  bool _wsSetupDone = false;
+  bool _liveHadTranscript = false;
+  String _liveBaseText = '';
+  String _liveTranscript = '';
+  Completer<void>? _finalizeCompleter;
+
   String _eduAiMode = 'bot';
   String _sttLocale = 'bn_BD';
+  String _sttBaseText = '';
+  DateTime _lastScrollTime = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void initState() {
+    super.initState();
+    _checkVoiceMode();
+  }
+
+  Future<void> _checkVoiceMode() async {
+    final resolved = await _resolveTranscriptionProvider();
+    if (!mounted) return;
+    setState(() {
+      _hasCloudStt = resolved['provider'] != 'stt';
+    });
+  }
 
   @override
   void dispose() {
+    _recordTimer?.cancel();
+    _ampTimer?.cancel();
+    _pcmSub?.cancel();
+    _wsSub?.cancel();
+    _ws?.close();
+    _recorder.dispose();
     _stt.stop();
+    _httpClient.close();
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
 
+  Future<StrMap> _resolveTranscriptionProvider() async {
+    if (widget.provider == 'gemini' || widget.provider == 'openai') {
+      return {'provider': widget.provider, 'key': widget.apiKey};
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final geminiKey = (prefs.getString('key_gemini') ?? '').trim();
+    if (geminiKey.isNotEmpty) {
+      return {'provider': 'gemini', 'key': geminiKey};
+    }
+    final openaiKey = (prefs.getString('key_openai') ?? '').trim();
+    if (openaiKey.isNotEmpty) {
+      return {'provider': 'openai', 'key': openaiKey};
+    }
+    return {'provider': 'stt', 'key': ''};
+  }
+
+  String _formatDuration(int totalSeconds) {
+    final m = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  double _computePcmAmplitude(Uint8List bytes) {
+    if (bytes.length < 2) return 0.1;
+    int maxAbs = 0;
+    for (int i = 0; i + 1 < bytes.length; i += 4) {
+      int sample = bytes[i] | (bytes[i + 1] << 8);
+      if (sample >= 32768) sample -= 65536;
+      final absVal = sample < 0 ? -sample : sample;
+      if (absVal > maxAbs) maxAbs = absVal;
+    }
+    return (maxAbs / 12000.0).clamp(0.08, 1.0);
+  }
+
+  Uint8List _wrapPcmWithWavHeader(Uint8List pcmBytes) {
+    final dataSize = pcmBytes.length;
+    final header = ByteData(44);
+    header.setUint8(0, 0x52); // R
+    header.setUint8(1, 0x49); // I
+    header.setUint8(2, 0x46); // F
+    header.setUint8(3, 0x46); // F
+    header.setUint32(4, 36 + dataSize, Endian.little);
+    header.setUint8(8, 0x57); // W
+    header.setUint8(9, 0x41); // A
+    header.setUint8(10, 0x56); // V
+    header.setUint8(11, 0x45); // E
+    header.setUint8(12, 0x66); // f
+    header.setUint8(13, 0x6D); // m
+    header.setUint8(14, 0x74); // t
+    header.setUint8(15, 0x20); // space
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little); // PCM
+    header.setUint16(22, 1, Endian.little); // Mono
+    header.setUint32(24, 16000, Endian.little); // Sample rate
+    header.setUint32(28, 32000, Endian.little); // Byte rate
+    header.setUint16(32, 2, Endian.little); // Block align
+    header.setUint16(34, 16, Endian.little); // Bits per sample
+    header.setUint8(36, 0x64); // d
+    header.setUint8(37, 0x61); // a
+    header.setUint8(38, 0x74); // t
+    header.setUint8(39, 0x61); // a
+    header.setUint32(40, dataSize, Endian.little);
+
+    final out = Uint8List(44 + dataSize);
+    out.setRange(0, 44, header.buffer.asUint8List());
+    out.setRange(44, 44 + dataSize, pcmBytes);
+    return out;
+  }
+
+  void _updateInputWithLiveText() {
+    final clean = _liveTranscript.trim();
+    if (clean.isEmpty) return;
+    final combined = _liveBaseText.isEmpty ? clean : '$_liveBaseText $clean';
+    if (!mounted) return;
+    setState(() {
+      _inputCtrl.text = combined;
+      _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
+    });
+  }
+
+  void _appendTranscribedText(String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    final existing = _inputCtrl.text.trim();
+    final combined = existing.isEmpty ? clean : '$existing $clean';
+    setState(() {
+      _inputCtrl.text = combined;
+      _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
+    });
+  }
+
   Future<void> _toggleMic() async {
-    if (_isProcessing) return;
-    if (_isListening) {
-      await _stt.stop();
-      setState(() => _isListening = false);
-      if (_inputCtrl.text.trim().isNotEmpty) {
-        await _sendText();
-      }
+    if (_isProcessing || _isTranscribing) return;
+    if (_isRecording) {
+      await _stopAndConvertVoice();
     } else {
-      final ok = await _stt.initialize(
-        onStatus: (s) {
-          if (s == 'done' || s == 'notListening') {
-            if (mounted && _isListening) {
-              setState(() => _isListening = false);
+      await _startContinuousVoice();
+    }
+  }
+
+  Future<void> _startContinuousVoice() async {
+    final resolved = await _resolveTranscriptionProvider();
+    final transProv = resolved['provider'] ?? 'stt';
+    final transKey = resolved['key'] ?? '';
+
+    if (transProv == 'stt') {
+      await _startContinuousSttFallback();
+      return;
+    }
+
+    final hasPerm = await _recorder.hasPermission();
+    if (!hasPerm) {
+      if (mounted) {
+        setState(() => widget.messages
+            .add({'role': 'ai', 'text': 'Microphone permission denied. Please allow mic access.'}));
+      }
+      return;
+    }
+
+    if (transProv == 'gemini') {
+      await _startGeminiLiveVoice(transKey);
+    } else {
+      await _startFileVoiceRecording();
+    }
+  }
+
+  Future<void> _startGeminiLiveVoice(String geminiKey) async {
+    _liveBaseText = _inputCtrl.text.trim();
+    _liveTranscript = '';
+    _liveHadTranscript = false;
+    _wsSetupDone = false;
+    _pendingPcm.clear();
+    _pcmBackupBuffer.clear();
+    _finalizeCompleter = null;
+
+    final pcmStream = await _recorder.startStream(
+      const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+        autoGain: true,
+        echoCancel: true,
+        noiseSuppress: true,
+      ),
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isRecording = true;
+      _usingSttFallback = false;
+      _recordSeconds = 0;
+      _ampLevel = 0.1;
+    });
+
+    _recordTimer?.cancel();
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _isRecording) {
+        setState(() => _recordSeconds++);
+      }
+    });
+
+    _pcmSub?.cancel();
+    _pcmSub = pcmStream.listen((chunk) {
+      if (!_isRecording || chunk.isEmpty) return;
+      _pcmBackupBuffer.add(chunk);
+      final amp = _computePcmAmplitude(chunk);
+      if (mounted) setState(() => _ampLevel = amp);
+
+      if (_ws != null && _wsSetupDone) {
+        _sendPcmChunkToWs(chunk);
+      } else {
+        if (_pendingPcm.length < 150) {
+          _pendingPcm.add(chunk);
+        }
+      }
+    });
+
+    // Connect Live Transcribe WebSocket in parallel so 0ms startup delay
+    try {
+      final wsUrl =
+          'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$geminiKey';
+      final ws = await WebSocket.connect(wsUrl).timeout(const Duration(seconds: 4));
+      if (!_isRecording) {
+        await ws.close();
+        return;
+      }
+      _ws = ws;
+
+      _wsSub = ws.listen(
+        (event) {
+          try {
+            final rawStr = event is String ? event : utf8.decode(event as List<int>);
+            final msg = jsonDecode(rawStr) as JsonMap;
+
+            if (msg.containsKey('setupComplete')) {
+              _wsSetupDone = true;
+              ws.add(jsonEncode({
+                'realtimeInput': {'activityStart': <String, dynamic>{}},
+              }));
+              for (final buffered in _pendingPcm) {
+                _sendPcmChunkToWs(buffered);
+              }
+              _pendingPcm.clear();
             }
+
+            final sc = msg['serverContent'];
+            if (sc is Map) {
+              final it = sc['inputTranscription'];
+              if (it is Map) {
+                final t = '${it['text'] ?? ''}'.trim();
+                if (t.isNotEmpty) {
+                  _liveHadTranscript = true;
+                  _liveTranscript = t;
+                  _updateInputWithLiveText();
+                }
+                if (it['finished'] == true &&
+                    _finalizeCompleter != null &&
+                    !_finalizeCompleter!.isCompleted) {
+                  _finalizeCompleter!.complete();
+                }
+              }
+              if (sc['turnComplete'] == true &&
+                  _finalizeCompleter != null &&
+                  !_finalizeCompleter!.isCompleted) {
+                _finalizeCompleter!.complete();
+              }
+            }
+          } catch (_) {}
+        },
+        onError: (_) {},
+        onDone: () {
+          if (_finalizeCompleter != null && !_finalizeCompleter!.isCompleted) {
+            _finalizeCompleter!.complete();
           }
         },
-        onError: (_) {
-          if (mounted) setState(() => _isListening = false);
-        },
       );
-      if (ok) {
-        setState(() => _isListening = true);
-        await _stt.listen(
-          localeId: _sttLocale,
-          onResult: (res) {
-            if (mounted) {
-              setState(() => _inputCtrl.text = res.recognizedWords);
-            }
+
+      ws.add(jsonEncode({
+        'setup': {
+          'model': 'models/gemini-transcribe-live-1',
+          'generationConfig': {
+            'responseModalities': ['TEXT'],
           },
-        );
-      } else {
-        if (mounted) {
-          setState(() => widget.messages
-              .add({'role': 'ai', 'text': 'Speech recognition unavailable. Please type.'}));
+          'realtimeInputConfig': {
+            'automaticActivityDetection': {'disabled': true},
+          },
+          'inputAudioTranscription': {
+            'mode': 'SMART',
+          },
+        },
+      }));
+    } catch (_) {
+      // Live WebSocket unavailable; PCM backup buffer will cleanly handle transcription on Stop
+      _ws = null;
+      _wsSetupDone = false;
+    }
+  }
+
+  void _sendPcmChunkToWs(Uint8List chunk) {
+    final ws = _ws;
+    if (ws == null) return;
+    try {
+      ws.add(jsonEncode({
+        'realtimeInput': {
+          'audio': {
+            'data': base64Encode(chunk),
+            'mimeType': 'audio/pcm;rate=16000',
+          },
+        },
+      }));
+    } catch (_) {}
+  }
+
+  Future<void> _startFileVoiceRecording() async {
+    final tmpDir = await getTemporaryDirectory();
+    final filePath = '${tmpDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+
+    await _recorder.start(
+      const RecordConfig(
+        encoder: AudioEncoder.aacLc,
+        bitRate: 64000,
+        sampleRate: 16000,
+        numChannels: 1,
+        autoGain: true,
+        echoCancel: true,
+        noiseSuppress: true,
+      ),
+      path: filePath,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isRecording = true;
+      _usingSttFallback = false;
+      _recordSeconds = 0;
+      _ampLevel = 0.0;
+    });
+
+    _recordTimer?.cancel();
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _isRecording) {
+        setState(() => _recordSeconds++);
+      }
+    });
+
+    _ampTimer?.cancel();
+    _ampTimer = Timer.periodic(const Duration(milliseconds: 140), (_) async {
+      if (!mounted || !_isRecording) return;
+      try {
+        final amp = await _recorder.getAmplitude();
+        final norm = ((amp.current + 45.0) / 45.0).clamp(0.08, 1.0);
+        if (mounted && _isRecording) {
+          setState(() => _ampLevel = norm);
         }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _stopAndConvertVoice() async {
+    _recordTimer?.cancel();
+    _ampTimer?.cancel();
+
+    if (_usingSttFallback) {
+      await _stt.stop();
+      if (mounted) {
+        setState(() {
+          _isRecording = false;
+          _usingSttFallback = false;
+        });
+      }
+      return;
+    }
+
+    await _pcmSub?.cancel();
+    _pcmSub = null;
+    final path = await _recorder.stop();
+
+    if (!mounted) return;
+    setState(() {
+      _isRecording = false;
+      _isTranscribing = true;
+      _ampLevel = 0.0;
+    });
+
+    try {
+      // 1) If Live WebSocket was active, finalize and get instantaneous result
+      if (_ws != null && _wsSetupDone) {
+        _finalizeCompleter = Completer<void>();
+        try {
+          _ws!.add(jsonEncode({
+            'realtimeInput': {'activityEnd': <String, dynamic>{}},
+          }));
+          await _finalizeCompleter!.future.timeout(const Duration(milliseconds: 1800));
+        } catch (_) {}
+      }
+      await _closeLiveWs();
+
+      if (_liveHadTranscript && _liveTranscript.isNotEmpty) {
+        _updateInputWithLiveText();
+        _pcmBackupBuffer.clear();
+        return;
+      }
+
+      // 2) Fallback: transcribe buffered PCM (wrapped as WAV) or recorded m4a file
+      final pcmBytes = _pcmBackupBuffer.takeBytes();
+      if (pcmBytes.length > 1600) {
+        final wavBytes = _wrapPcmWithWavHeader(pcmBytes);
+        final text = await _transcribeAudioBytes(wavBytes, 'audio/wav', 'voice.wav');
+        if (mounted && text.isNotEmpty) {
+          _liveBaseText.isEmpty
+              ? _appendTranscribedText(text)
+              : setState(() {
+                  final combined = '$_liveBaseText $text';
+                  _inputCtrl.text = combined;
+                  _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
+                });
+        }
+      } else if (path != null) {
+        final file = File(path);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          if (bytes.length >= 400) {
+            final text = await _transcribeAudioBytes(bytes, 'audio/mp4', 'voice.m4a');
+            if (mounted && text.isNotEmpty) {
+              _appendTranscribedText(text);
+            }
+          }
+        }
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() => widget.messages
+            .add({'role': 'ai', 'text': 'Voice transcription timed out. Please try again.'}));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => widget.messages.add({'role': 'ai', 'text': 'Voice error: $e'}));
+      }
+    } finally {
+      _pcmBackupBuffer.clear();
+      if (path != null) {
+        try {
+          final f = File(path);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() => _isTranscribing = false);
       }
     }
   }
 
+  Future<void> _closeLiveWs() async {
+    await _wsSub?.cancel();
+    _wsSub = null;
+    final ws = _ws;
+    _ws = null;
+    _wsSetupDone = false;
+    _pendingPcm.clear();
+    if (ws != null) {
+      try {
+        await ws.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _cancelRecording() async {
+    _recordTimer?.cancel();
+    _ampTimer?.cancel();
+    await _pcmSub?.cancel();
+    _pcmSub = null;
+    _pcmBackupBuffer.clear();
+    await _closeLiveWs();
+
+    if (_usingSttFallback) {
+      await _stt.stop();
+    } else {
+      await _recorder.cancel();
+    }
+    if (mounted) {
+      setState(() {
+        if (_liveBaseText.isNotEmpty && _liveHadTranscript) {
+          _inputCtrl.text = _liveBaseText;
+          _inputCtrl.selection = TextSelection.collapsed(offset: _liveBaseText.length);
+        }
+        _isRecording = false;
+        _usingSttFallback = false;
+        _recordSeconds = 0;
+        _ampLevel = 0.0;
+      });
+    }
+  }
+
+  Future<void> _startContinuousSttFallback() async {
+    _sttBaseText = _inputCtrl.text.trim();
+    final ok = await _stt.initialize(
+      onStatus: (s) {
+        if ((s == 'done' || s == 'notListening') && mounted && _isRecording && _usingSttFallback) {
+          _sttBaseText = _inputCtrl.text.trim();
+          Future.delayed(const Duration(milliseconds: 220), () {
+            if (mounted && _isRecording && _usingSttFallback) {
+              _listenSttChunk();
+            }
+          });
+        }
+      },
+      onError: (_) {
+        if (mounted && _isRecording && _usingSttFallback) {
+          _sttBaseText = _inputCtrl.text.trim();
+          Future.delayed(const Duration(milliseconds: 350), () {
+            if (mounted && _isRecording && _usingSttFallback) {
+              _listenSttChunk();
+            }
+          });
+        }
+      },
+    );
+
+    if (!ok) {
+      if (mounted) {
+        setState(() => widget.messages
+            .add({'role': 'ai', 'text': 'Speech recognition unavailable. Please type.'}));
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isRecording = true;
+      _usingSttFallback = true;
+      _recordSeconds = 0;
+    });
+
+    _recordTimer?.cancel();
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _isRecording) {
+        setState(() => _recordSeconds++);
+      }
+    });
+
+    await _listenSttChunk();
+  }
+
+  Future<void> _listenSttChunk() async {
+    await _stt.listen(
+      localeId: _sttLocale,
+      listenFor: const Duration(minutes: 5),
+      pauseFor: const Duration(seconds: 10),
+      listenOptions: SpeechListenOptions(
+        listenMode: ListenMode.dictation,
+        partialResults: true,
+        cancelOnError: false,
+      ),
+      onResult: (res) {
+        if (!mounted || !_isRecording) return;
+        final chunk = res.recognizedWords.trim();
+        final combined = _sttBaseText.isEmpty ? chunk : '$_sttBaseText $chunk'.trim();
+        setState(() {
+          _inputCtrl.text = combined;
+          _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
+        });
+      },
+    );
+  }
+
+  Future<String> _transcribeAudioBytes(
+      Uint8List bytes, String mimeType, String fileName) async {
+    final resolved = await _resolveTranscriptionProvider();
+    final prov = resolved['provider'] ?? '';
+    final key = resolved['key'] ?? '';
+    if (key.isEmpty) return '';
+
+    const timeout = Duration(seconds: 25);
+
+    if (prov == 'gemini') {
+      // Dedicated fast ASR model first (gemini-transcribe-1)
+      final b64 = base64Encode(bytes);
+      var res = await _httpClient
+          .post(
+            Uri.parse(
+              'https://generativelanguage.googleapis.com/v1beta/models/gemini-transcribe-1:generateContent?key=$key',
+            ),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'contents': [
+                {
+                  'parts': [
+                    {
+                      'inlineData': {'mimeType': mimeType, 'data': b64},
+                    }
+                  ]
+                }
+              ],
+            }),
+          )
+          .timeout(timeout);
+
+      // Fallback to gemini-helium audio if needed
+      if (res.statusCode == 400 || res.statusCode == 404) {
+        res = await _httpClient
+            .post(
+              Uri.parse(
+                'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=$key',
+              ),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'contents': [
+                  {
+                    'parts': [
+                      {
+                        'text':
+                            'Transcribe the audio verbatim. Speaker may mix Bengali (বাংলা) and English. Write Bengali in বাংলা script and English words/numbers in English. Output ONLY the plain text.'
+                      },
+                      {
+                        'inlineData': {'mimeType': mimeType, 'data': b64},
+                      }
+                    ]
+                  }
+                ],
+                'generationConfig': {
+                  'thinkingConfig': {'thinkingLevel': 'minimal'},
+                },
+              }),
+            )
+            .timeout(timeout);
+      }
+
+      if (res.statusCode != 200) {
+        throw Exception('Gemini (${res.statusCode}): ${_extractErrMsg(res.body)}');
+      }
+      final decoded = jsonDecode(res.body);
+      final parts = decoded['candidates'][0]['content']['parts'] as List;
+      final textPart = parts.firstWhere(
+        (p) => p is Map && p['thought'] != true && p['text'] != null,
+        orElse: () => parts.last,
+      );
+      return '${textPart['text'] ?? ''}'.trim();
+    } else if (prov == 'openai') {
+      Future<http.Response> sendWhisper(String modelName) async {
+        final req = http.MultipartRequest(
+          'POST',
+          Uri.parse('https://api.openai.com/v1/audio/transcriptions'),
+        );
+        req.headers['Authorization'] = 'Bearer $key';
+        req.fields['model'] = modelName;
+        req.fields['prompt'] =
+            'The audio contains Bengali (বাংলা), English, or mixed Bengali-English speech. Transcribe Bengali words in বাংলা script and English words in English.';
+        req.files.add(
+          http.MultipartFile.fromBytes('file', bytes, filename: fileName),
+        );
+        final streamed = await _httpClient.send(req).timeout(timeout);
+        return http.Response.fromStream(streamed);
+      }
+
+      var res = await sendWhisper('gpt-4o-mini-transcribe');
+      if (res.statusCode == 400 || res.statusCode == 404) {
+        res = await sendWhisper('whisper-1');
+      }
+      if (res.statusCode != 200) {
+        throw Exception('OpenAI (${res.statusCode}): ${_extractErrMsg(res.body)}');
+      }
+      final decoded = jsonDecode(res.body);
+      return '${decoded['text'] ?? ''}'.trim();
+    }
+    return '';
+  }
+
   Future<void> _sendText() async {
     final txt = _inputCtrl.text.trim();
-    if (txt.isEmpty || _isProcessing) return;
+    if (txt.isEmpty || _isProcessing || _isRecording || _isTranscribing) return;
     _inputCtrl.clear();
     await _callAI(txt);
   }
@@ -2349,59 +3030,227 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     }
   }
 
-  Future<String> _callProviderAPI(String systemPrompt, String userText, bool isIntelligent) async {
-    const timeout = Duration(seconds: 10);
-
-    if (widget.provider == 'gemini') {
-      final thinkingLevel = isIntelligent ? 'low' : 'minimal';
-      final url = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${widget.apiKey}',
-      );
-      final res = await http
-          .post(
-            url,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'contents': [
-                {
-                  'parts': [
-                    {'text': '$systemPrompt\n\nUser: $userText'}
-                  ]
-                }
-              ],
-              'generationConfig': {
-                'responseMimeType': 'application/json',
-                'thinkingConfig': {'thinkingLevel': thinkingLevel},
-              },
-            }),
-          )
-          .timeout(timeout);
-
-      if (res.statusCode != 200) {
-        final err = _extractErrMsg(res.body);
-        throw Exception('Gemini (${res.statusCode}): $err');
+  List<StrMap> _buildHistoryTurns(List<StrMap> prevMessages, int maxTurns) {
+    final List<StrMap> history = [];
+    for (final m in prevMessages) {
+      final role = m['role'] ?? '';
+      final text = (m['text'] ?? '').trim();
+      if (text.isEmpty || (role != 'user' && role != 'ai')) continue;
+      if (history.isEmpty && role != 'user') continue;
+      if (history.isNotEmpty && history.last['role'] == role) {
+        history.last['text'] = '${history.last['text']}\n$text';
+      } else {
+        history.add({'role': role, 'text': text});
       }
-      final decoded = jsonDecode(res.body);
-      final parts = decoded['candidates'][0]['content']['parts'] as List;
-      final textPart = parts.firstWhere(
-        (p) => p is Map && p['thought'] != true && p['text'] != null,
-        orElse: () => parts.last,
+    }
+    if (history.isNotEmpty && history.last['role'] == 'user') {
+      history.removeLast();
+    }
+    if (history.length > maxTurns) {
+      return history.sublist(history.length - maxTurns);
+    }
+    return history;
+  }
+
+  String _extractPartialReply(String raw) {
+    final match = RegExp(r'"reply"\s*:\s*"').firstMatch(raw);
+    if (match == null) return '';
+    final buf = StringBuffer();
+    int i = match.end;
+    while (i < raw.length) {
+      final ch = raw[i];
+      if (ch == '"') break;
+      if (ch == r'\') {
+        if (i + 1 >= raw.length) break;
+        final next = raw[i + 1];
+        if (next == 'n') {
+          buf.write('\n');
+          i += 2;
+        } else if (next == 'r') {
+          i += 2;
+        } else if (next == 't') {
+          buf.write('\t');
+          i += 2;
+        } else if (next == '"' || next == r'\' || next == '/') {
+          buf.write(next);
+          i += 2;
+        } else if (next == 'u' && i + 5 < raw.length) {
+          final hex = raw.substring(i + 2, i + 6);
+          final code = int.tryParse(hex, radix: 16);
+          if (code != null) {
+            buf.writeCharCode(code);
+          }
+          i += 6;
+        } else {
+          break;
+        }
+      } else {
+        buf.write(ch);
+        i++;
+      }
+    }
+    return buf.toString();
+  }
+
+  Future<String> _callGeminiFast(
+    String systemPrompt,
+    String userText,
+    List<StrMap> historyTurns,
+    bool isIntelligent, {
+    void Function(String partialReply)? onStreamReply,
+  }) async {
+    final timeout = isIntelligent ? const Duration(seconds: 30) : const Duration(seconds: 12);
+    final thinkingLevel = isIntelligent ? 'low' : 'minimal';
+
+    final List<JsonMap> contents = [];
+    for (final h in historyTurns) {
+      contents.add({
+        'role': h['role'] == 'user' ? 'user' : 'model',
+        'parts': [
+          {'text': h['text']}
+        ],
+      });
+    }
+    contents.add({
+      'role': 'user',
+      'parts': [
+        {'text': userText}
+      ],
+    });
+
+    final payload = jsonEncode({
+      'systemInstruction': {
+        'parts': [
+          {'text': systemPrompt}
+        ],
+      },
+      'contents': contents,
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'maxOutputTokens': isIntelligent ? 4096 : 1536,
+        'thinkingConfig': {'thinkingLevel': thinkingLevel},
+      },
+    });
+
+    Future<String> runRequest(String modelName) async {
+      if (isIntelligent && onStreamReply != null) {
+        final req = http.Request(
+          'POST',
+          Uri.parse(
+            'https://generativelanguage.googleapis.com/v1beta/models/$modelName:streamGenerateContent?alt=sse&key=${widget.apiKey}',
+          ),
+        );
+        req.headers['Content-Type'] = 'application/json';
+        req.body = payload;
+
+        final streamed = await _httpClient.send(req).timeout(timeout);
+        if (streamed.statusCode != 200) {
+          final errBody = await streamed.stream.bytesToString();
+          throw _ApiHttpException(streamed.statusCode, _extractErrMsg(errBody));
+        }
+
+        final rawBuf = StringBuffer();
+        await for (final line
+            in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+          final trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          final dataStr = trimmed.substring(5).trim();
+          if (dataStr.isEmpty || dataStr == '[DONE]') continue;
+          try {
+            final chunk = jsonDecode(dataStr);
+            final candidates = chunk['candidates'] as List?;
+            if (candidates != null && candidates.isNotEmpty) {
+              final parts = candidates[0]['content']?['parts'] as List?;
+              if (parts != null) {
+                for (final p in parts) {
+                  if (p is Map && p['thought'] != true && p['text'] != null) {
+                    rawBuf.write('${p['text']}');
+                  }
+                }
+                final partial = _extractPartialReply(rawBuf.toString());
+                if (partial.isNotEmpty) {
+                  onStreamReply(partial);
+                }
+              }
+            }
+          } catch (_) {}
+        }
+        return rawBuf.toString();
+      } else {
+        final res = await _httpClient
+            .post(
+              Uri.parse(
+                'https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=${widget.apiKey}',
+              ),
+              headers: {'Content-Type': 'application/json'},
+              body: payload,
+            )
+            .timeout(timeout);
+
+        if (res.statusCode != 200) {
+          throw _ApiHttpException(res.statusCode, _extractErrMsg(res.body));
+        }
+        final decoded = jsonDecode(res.body);
+        final parts = decoded['candidates'][0]['content']['parts'] as List;
+        final textPart = parts.firstWhere(
+          (p) => p is Map && p['thought'] != true && p['text'] != null,
+          orElse: () => parts.last,
+        );
+        return '${textPart['text'] ?? ''}';
+      }
+    }
+
+    try {
+      return await runRequest('gemini-helium');
+    } on _ApiHttpException catch (e) {
+      if (e.statusCode == 404 || e.statusCode == 400) {
+        return await runRequest('gemini-3.5-flash-lite');
+      }
+      throw Exception('Gemini (${e.statusCode}): ${e.message}');
+    }
+  }
+
+  Future<String> _callProviderAPI(
+    String systemPrompt,
+    String userText,
+    List<StrMap> historyTurns,
+    bool isIntelligent, {
+    void Function(String partialReply)? onStreamReply,
+  }) async {
+    if (widget.provider == 'gemini') {
+      return _callGeminiFast(
+        systemPrompt,
+        userText,
+        historyTurns,
+        isIntelligent,
+        onStreamReply: onStreamReply,
       );
-      return '${textPart['text'] ?? ''}';
-    } else if (widget.provider == 'openai') {
+    }
+
+    final timeout = isIntelligent ? const Duration(seconds: 30) : const Duration(seconds: 12);
+
+    if (widget.provider == 'openai') {
+      final List<JsonMap> msgs = [
+        {'role': 'system', 'content': systemPrompt},
+      ];
+      for (final h in historyTurns) {
+        msgs.add({
+          'role': h['role'] == 'user' ? 'user' : 'assistant',
+          'content': h['text'],
+        });
+      }
+      msgs.add({'role': 'user', 'content': userText});
+
       Future<http.Response> sendOpenAI(String modelName, bool useReasoning) {
         final JsonMap body = {
           'model': modelName,
           'response_format': {'type': 'json_object'},
-          'messages': [
-            {'role': 'system', 'content': systemPrompt},
-            {'role': 'user', 'content': userText},
-          ],
+          'messages': msgs,
         };
         if (useReasoning) {
           body['reasoning_effort'] = isIntelligent ? 'low' : 'none';
         }
-        return http
+        return _httpClient
             .post(
               Uri.parse('https://api.openai.com/v1/chat/completions'),
               headers: {
@@ -2424,7 +3273,16 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       final decoded = jsonDecode(res.body);
       return '${decoded['choices'][0]['message']['content'] ?? ''}';
     } else {
-      final res = await http
+      final List<JsonMap> msgs = [];
+      for (final h in historyTurns) {
+        msgs.add({
+          'role': h['role'] == 'user' ? 'user' : 'assistant',
+          'content': h['text'],
+        });
+      }
+      msgs.add({'role': 'user', 'content': userText});
+
+      final res = await _httpClient
           .post(
             Uri.parse('https://api.anthropic.com/v1/messages'),
             headers: {
@@ -2434,11 +3292,9 @@ class _AIChatSheetState extends State<_AIChatSheet> {
             },
             body: jsonEncode({
               'model': 'claude-haiku-5-5',
-              'max_tokens': 1024,
+              'max_tokens': isIntelligent ? 4096 : 1024,
               'system': systemPrompt,
-              'messages': [
-                {'role': 'user', 'content': userText},
-              ],
+              'messages': msgs,
             }),
           )
           .timeout(timeout);
@@ -2481,15 +3337,24 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   }
 
   Future<void> _callAI(String userText) async {
+    final prevMessages = List<StrMap>.from(widget.messages);
+    final isIntelligent = widget.isEduMode && _eduAiMode == 'intelligent';
+    final canStream = isIntelligent && widget.provider == 'gemini';
+
+    int? streamBubbleIdx;
     setState(() {
       widget.messages.add({'role': 'user', 'text': userText});
+      if (canStream) {
+        widget.messages.add({'role': 'ai', 'text': '...'});
+        streamBubbleIdx = widget.messages.length - 1;
+      }
       _isProcessing = true;
     });
     _scrollToBottom();
 
     try {
       final now = DateTime.now();
-      final isIntelligent = widget.isEduMode && _eduAiMode == 'intelligent';
+      final historyTurns = _buildHistoryTurns(prevMessages, isIntelligent ? 8 : 4);
 
       String prompt;
       if (!widget.isEduMode) {
@@ -2512,7 +3377,7 @@ STRICT RULES:
 3. MULTI-DATE & UPDATE: Return one object in "operations" per date. To update an existing item on a date, use "action": "replace" and return the complete updated "routines" & "expenses" lists for that date.
 4. QUESTIONS: For questions/summaries, set "operations": [] and write a direct, concise answer in "reply".
 
-Respond ONLY with valid JSON:
+Respond ONLY with valid JSON ("reply" MUST be the FIRST key):
 {
   "reply": "short confirmation or answer",
   "operations": [
@@ -2530,35 +3395,56 @@ Respond ONLY with valid JSON:
         final cleanTree = _sanitizeEduForPrompt(widget.eduRoot);
         final modeGuidance = isIntelligent
             ? '''
-INTELLIGENT MODE:
-- For any topic question, provide a DIRECT, SHORT, INFORMATIVE, cleanly structured answer (bullet points) in "reply" with ZERO filler/fluff.
-- If user asks to answer/explain AND save to a folder/note, put the concise explanation in "reply" AND set "mode": "add_edu" with "target_path" and "new_items".
+INTELLIGENT TUTOR MODE (FAST, ACCURATE & STRUCTURED):
+- You are an elite, deeply knowledgeable academic tutor and study strategist.
+- ZERO filler/fluff (never start with "Sure!", "Great question!", or "Here is..."). Start directly with the answer.
+- Deliver crisp, accurate, structured explanations in "reply" using short headings, bullet points (•), formulas/code, key distinctions, and brief examples where helpful.
+- Match the user's language naturally: if asked in Bengali or Banglish, explain clearly in natural Bengali with English technical terms (e.g., "অসমোসিস (Osmosis)"); if asked in English, answer in clear academic English.
+- Cross-reference "Notes tree" whenever relevant—summarize, connect concepts, or generate quiz questions from stored notes.
+- If user asks to explain AND save (including follow-ups like "save this to Physics"), put clean study bullets in "new_items", set "mode": "add_edu" with "target_path", AND put the full helpful response in "reply".
 '''
-            : '';
+            : '''
+BOT MODE (FAST ACTION):
+- Keep answers very short and focused on note management (adding, moving, copying, or brief summarizing of existing notes).
+''';
 
         prompt = '''
-You are a fast AI study assistant managing nested folders and notes.
+You are a smart AI study assistant managing nested folders and notes.
 Current opened path: $currentPathNames
 Notes tree: ${jsonEncode(cleanTree)}
 $modeGuidance
 Modes:
-1. "add_edu": Summarize into short bullet points in "new_items": ["..."]. Set "target_path": ["Folder", "Note"] (excluding "Home"; default to current path if unspecified).
+1. "add_edu": Summarize/organize into clean bullet points in "new_items": ["..."]. Set "target_path": ["Folder", "Note"] (excluding "Home"; leave [] to save directly in the currently opened path).
 2. "move_edu" or "copy_edu": Set "source_name": "exact name of file/folder" and "destination_path": ["TargetFolder"].
-3. "answer": Answer questions or summarize notes directly in "reply".
+3. "answer": Answer questions, explain concepts, quiz the user, or summarize notes in "reply".
 
-Respond ONLY with valid JSON:
+Respond ONLY with valid JSON ("reply" MUST be the FIRST key so it streams immediately; escape newlines inside "reply" as \\n):
 {
+  "reply": "...",
   "mode": "add_edu" | "move_edu" | "copy_edu" | "answer",
   "target_path": [],
   "new_items": [],
   "source_name": "",
-  "destination_path": [],
-  "reply": "..."
+  "destination_path": []
 }
 ''';
       }
 
-      final rawReply = await _callProviderAPI(prompt, userText, isIntelligent);
+      final rawReply = await _callProviderAPI(
+        prompt,
+        userText,
+        historyTurns,
+        isIntelligent,
+        onStreamReply: (partial) {
+          if (mounted && streamBubbleIdx != null) {
+            setState(() {
+              widget.messages[streamBubbleIdx!]['text'] = partial;
+            });
+            _scrollToBottom(throttled: true);
+          }
+        },
+      );
+
       final ai = _parseJsonSafely(rawReply);
       final reply = '${ai['reply'] ?? 'Done.'}';
 
@@ -2574,16 +3460,34 @@ Respond ONLY with valid JSON:
       }
 
       if (mounted) {
-        setState(() => widget.messages.add({'role': 'ai', 'text': reply}));
+        setState(() {
+          if (streamBubbleIdx != null) {
+            widget.messages[streamBubbleIdx!]['text'] = reply;
+          } else {
+            widget.messages.add({'role': 'ai', 'text': reply});
+          }
+        });
       }
     } on TimeoutException {
       if (mounted) {
-        setState(() =>
-            widget.messages.add({'role': 'ai', 'text': 'Timed out. Check internet or API key.'}));
+        setState(() {
+          const msg = 'Timed out. Check internet or API key.';
+          if (streamBubbleIdx != null) {
+            widget.messages[streamBubbleIdx!]['text'] = msg;
+          } else {
+            widget.messages.add({'role': 'ai', 'text': msg});
+          }
+        });
       }
     } catch (e) {
       if (mounted) {
-        setState(() => widget.messages.add({'role': 'ai', 'text': '$e'}));
+        setState(() {
+          if (streamBubbleIdx != null) {
+            widget.messages[streamBubbleIdx!]['text'] = '$e';
+          } else {
+            widget.messages.add({'role': 'ai', 'text': '$e'});
+          }
+        });
       }
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -2591,12 +3495,17 @@ Respond ONLY with valid JSON:
     }
   }
 
-  void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 100), () {
+  void _scrollToBottom({bool throttled = false}) {
+    if (throttled) {
+      final now = DateTime.now();
+      if (now.difference(_lastScrollTime).inMilliseconds < 180) return;
+      _lastScrollTime = now;
+    }
+    Future.delayed(const Duration(milliseconds: 60), () {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
           _scrollCtrl.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 160),
           curve: Curves.easeOut,
         );
       }
@@ -2611,7 +3520,7 @@ Respond ONLY with valid JSON:
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: Container(
-        height: MediaQuery.of(context).size.height * 0.62,
+        height: MediaQuery.of(context).size.height * 0.68,
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         decoration: BoxDecoration(
           color: isNeo ? const Color(0xFFFFFDF5) : const Color(0xFFE4E9F2),
@@ -2641,8 +3550,10 @@ Respond ONLY with valid JSON:
                     ),
                     const SizedBox(width: 8),
                     GestureDetector(
-                      onTap: () => setState(
-                          () => _sttLocale = _sttLocale == 'bn_BD' ? 'en_US' : 'bn_BD'),
+                      onTap: _hasCloudStt
+                          ? null
+                          : () => setState(
+                              () => _sttLocale = _sttLocale == 'bn_BD' ? 'en_US' : 'bn_BD'),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
@@ -2653,7 +3564,9 @@ Respond ONLY with valid JSON:
                           border: isNeo ? Border.all(color: Colors.black, width: 1.5) : null,
                         ),
                         child: Text(
-                          _sttLocale == 'bn_BD' ? 'BN' : 'EN',
+                          _hasCloudStt
+                              ? 'LIVE BN/EN'
+                              : (_sttLocale == 'bn_BD' ? 'BN' : 'EN'),
                           style: const TextStyle(
                               fontSize: 10.5, fontWeight: FontWeight.w800, color: Colors.black),
                         ),
@@ -2687,13 +3600,14 @@ Respond ONLY with valid JSON:
                 itemBuilder: (_, idx) {
                   final m = widget.messages[idx];
                   final isUser = m['role'] == 'user';
+                  final txt = m['text'] ?? '';
                   return Align(
                     alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
                     child: Container(
                       margin: const EdgeInsets.symmetric(vertical: 4),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       constraints: BoxConstraints(
-                        maxWidth: MediaQuery.of(context).size.width * 0.8,
+                        maxWidth: MediaQuery.of(context).size.width * 0.84,
                       ),
                       decoration: BoxDecoration(
                         color: isNeo
@@ -2714,93 +3628,261 @@ Respond ONLY with valid JSON:
                                     blurRadius: 6),
                               ],
                       ),
-                      child: Text(
-                        m['text'] ?? '',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: isNeo ? FontWeight.w600 : FontWeight.w500,
-                          color: isNeo
-                              ? Colors.black
-                              : (isUser ? Colors.white : const Color(0xFF1E293B)),
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SelectableText(
+                            txt,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.4,
+                              fontWeight: isNeo ? FontWeight.w600 : FontWeight.w500,
+                              color: isNeo
+                                  ? Colors.black
+                                  : (isUser ? Colors.white : const Color(0xFF1E293B)),
+                            ),
+                          ),
+                          if (widget.isEduMode && !isUser && txt.isNotEmpty && txt != '...')
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: GestureDetector(
+                                onTap: () => widget.onQuickSaveEdu(txt),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.bookmark_add_outlined,
+                                        size: 14, color: Color(0xFF0D9488)),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      'Save',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0D9488),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   );
                 },
               ),
             ),
-            if (_isProcessing)
+            if (_isProcessing || _isTranscribing)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: LinearProgressIndicator(
-                  minHeight: 3,
-                  color: isNeo ? Colors.black : const Color(0xFF0D9488),
-                  backgroundColor: Colors.transparent,
+                child: Column(
+                  children: [
+                    LinearProgressIndicator(
+                      minHeight: 3,
+                      color: isNeo ? Colors.black : const Color(0xFF0D9488),
+                      backgroundColor: Colors.transparent,
+                    ),
+                    if (_isTranscribing)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Finalizing voice text...',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: isNeo ? Colors.black54 : const Color(0xFF0D9488),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             const SizedBox(height: 6),
-            Row(
-              children: [
-                GestureDetector(
-                  onTap: _toggleMic,
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _isListening
-                          ? const Color(0xFFFF5E7E)
-                          : (isNeo ? const Color(0xFF64DFDF) : const Color(0xFF0D9488)),
-                      border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
-                    ),
-                    child: Icon(
-                      _isListening ? Icons.stop_rounded : Icons.mic_rounded,
-                      color: isNeo ? Colors.black : Colors.white,
-                      size: 22,
-                    ),
+            if (_isRecording) ...[
+              if (_inputCtrl.text.trim().isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isNeo ? Colors.white : Colors.white.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(isNeo ? 10 : 14),
+                    border: isNeo ? Border.all(color: Colors.black, width: 1.5) : null,
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _inputCtrl,
+                  child: Text(
+                    _inputCtrl.text,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        color: isNeo ? Colors.black : const Color(0xFF1E293B), fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: _isListening ? 'Listening...' : 'Type or speak...',
-                      hintStyle:
-                          TextStyle(color: isNeo ? Colors.black38 : Colors.blueGrey.shade300),
-                      filled: true,
-                      fillColor: isNeo ? Colors.white : Colors.white.withValues(alpha: 0.7),
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
-                        borderSide: isNeo
-                            ? const BorderSide(color: Colors.black, width: 2)
-                            : BorderSide.none,
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
-                        borderSide: isNeo
-                            ? const BorderSide(color: Colors.black, width: 2.5)
-                            : BorderSide.none,
-                      ),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: isNeo ? Colors.black : const Color(0xFF1E293B),
                     ),
-                    onSubmitted: (_) => _sendText(),
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton(
-                  icon: Icon(Icons.send_rounded,
-                      color: isNeo ? Colors.black : const Color(0xFF0D9488)),
-                  onPressed: _sendText,
-                ),
-              ],
-            ),
+              _buildRecordingBar(isNeo),
+            ] else
+              _buildInputBar(isNeo),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildRecordingBar(bool isNeo) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isNeo ? const Color(0xFFFFE66D) : Colors.white.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(isNeo ? 12 : 22),
+        border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
+      ),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: _cancelRecording,
+            child: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isNeo ? Colors.white : const Color(0xFFE4E9F2),
+                border: isNeo ? Border.all(color: Colors.black, width: 1.5) : null,
+              ),
+              child: const Icon(Icons.close_rounded, size: 18, color: Colors.black87),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            width: 9,
+            height: 9,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(0xFFE11D48),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Text(
+            _formatDuration(_recordSeconds),
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w900,
+              color: Colors.black,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(12, (i) {
+                final factor = ((i % 4) + 1) / 4.0;
+                final barH = 6.0 + (_ampLevel * 18.0 * factor);
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 90),
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  width: 3,
+                  height: barH,
+                  decoration: BoxDecoration(
+                    color: isNeo ? Colors.black : const Color(0xFF0D9488),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                );
+              }),
+            ),
+          ),
+          const SizedBox(width: 10),
+          GestureDetector(
+            onTap: _toggleMic,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF5E7E),
+                borderRadius: BorderRadius.circular(isNeo ? 10 : 18),
+                border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.stop_rounded, color: Colors.white, size: 18),
+                  SizedBox(width: 4),
+                  Text(
+                    'Done',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInputBar(bool isNeo) {
+    return Row(
+      children: [
+        GestureDetector(
+          onTap: _toggleMic,
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _isTranscribing
+                  ? Colors.grey.shade400
+                  : (isNeo ? const Color(0xFF64DFDF) : const Color(0xFF0D9488)),
+              border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
+            ),
+            child: Icon(
+              Icons.mic_rounded,
+              color: isNeo ? Colors.black : Colors.white,
+              size: 22,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: TextField(
+            controller: _inputCtrl,
+            minLines: 1,
+            maxLines: 4,
+            style: TextStyle(
+                color: isNeo ? Colors.black : const Color(0xFF1E293B), fontSize: 14),
+            decoration: InputDecoration(
+              hintText: _isTranscribing ? 'Transcribing...' : 'Type or tap mic...',
+              hintStyle:
+                  TextStyle(color: isNeo ? Colors.black38 : Colors.blueGrey.shade300),
+              filled: true,
+              fillColor: isNeo ? Colors.white : Colors.white.withValues(alpha: 0.7),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
+                borderSide: isNeo
+                    ? const BorderSide(color: Colors.black, width: 2)
+                    : BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
+                borderSide: isNeo
+                    ? const BorderSide(color: Colors.black, width: 2.5)
+                    : BorderSide.none,
+              ),
+            ),
+            onSubmitted: (_) => _sendText(),
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          icon: Icon(Icons.send_rounded,
+              color: isNeo ? Colors.black : const Color(0xFF0D9488)),
+          onPressed: _sendText,
+        ),
+      ],
     );
   }
 
@@ -2825,6 +3907,12 @@ Respond ONLY with valid JSON:
       ),
     );
   }
+}
+
+class _ApiHttpException implements Exception {
+  final int statusCode;
+  final String message;
+  const _ApiHttpException(this.statusCode, this.message);
 }
 
 // ==================== NEO-BRUTALISM & NEUMORPHISM WIDGETS ====================
