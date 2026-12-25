@@ -1473,35 +1473,34 @@ class _HomeScreenState extends State<HomeScreen> {
         eduPath: _eduPath,
         onQuickSaveEdu: _quickSaveToCurrentEdu,
         onCostOperations: (List<JsonMap> ops) async {
+          List<JsonMap> parse(dynamic v) => (v is List ? v : const [])
+              .whereType<Map>()
+              .map((e) => _deepMutable(e) as JsonMap)
+              .toList();
+
           DateTime? lastDate;
           for (final op in ops) {
             final targetDate = '${op['date'] ?? _dateKey(_selectedDate)}';
-            final action = '${op['action'] ?? 'add'}';
+            final parsed = DateTime.tryParse(targetDate);
+            if (parsed == null || _dateKey(parsed) != targetDate) continue;
+
             final dayData = _getDayData(targetDate);
-
-            final newRoutines = (op['routines'] as List? ?? [])
-                .map((e) => _deepMutable(e) as JsonMap)
-                .toList();
-            final newExpenses = (op['expenses'] as List? ?? [])
-                .map((e) => _deepMutable(e) as JsonMap)
-                .toList();
-
-            if (action == 'replace') {
-              dayData['routines'] = newRoutines;
-              dayData['expenses'] = newExpenses;
+            if ('${op['action']}' == 'replace') {
+              // AI যে list পাঠায়নি সেটা আগের মতোই থাকবে
+              if (op['routines'] is List) dayData['routines'] = parse(op['routines']);
+              if (op['expenses'] is List) dayData['expenses'] = parse(op['expenses']);
             } else {
-              (dayData['routines'] as List).addAll(newRoutines);
-              (dayData['expenses'] as List).addAll(newExpenses);
+              (dayData['routines'] as List).addAll(parse(op['routines']));
+              (dayData['expenses'] as List).addAll(parse(op['expenses']));
             }
             _costNotes[targetDate] = dayData;
-            final p = DateTime.tryParse(targetDate);
-            if (p != null) lastDate = p;
+            lastDate = parsed;
           }
           await _saveCostData();
-          if (mounted && lastDate != null) {
-            setState(() => _selectedDate = lastDate!);
-          } else if (mounted) {
-            setState(() {});
+          if (mounted) {
+            setState(() {
+              if (lastDate != null) _selectedDate = lastDate;
+            });
           }
         },
         onEduAction: (JsonMap ai) async {
@@ -1600,7 +1599,11 @@ class _HomeScreenState extends State<HomeScreen> {
             if (sourceName.isNotEmpty) {
               final List<JsonMap> parentRef = [];
               final targetNode = _findNodeByNameRecursive(_eduRoot, sourceName, parentRef);
-              if (targetNode != null && parentRef.isNotEmpty) {
+              final intoItself = targetNode != null &&
+                  targetNode['type'] == 'folder' &&
+                  destPathNames
+                      .any((n) => n.trim().toLowerCase() == sourceName.toLowerCase());
+              if (targetNode != null && parentRef.isNotEmpty && !intoItself) {
                 final destPath = _navigateOrCreateFolderPath(destPathNames);
                 final destFolder = destPath.last;
                 if (destFolder['type'] == 'folder') {
@@ -2319,6 +2322,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   final _scrollCtrl = ScrollController();
 
   // Voice State
+  bool _isStarting = false;
   bool _isRecording = false;
   bool _isTranscribing = false;
   bool _isProcessing = false;
@@ -2339,6 +2343,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   bool _liveHadTranscript = false;
   String _liveBaseText = '';
   String _liveTranscript = '';
+  String _liveFinal = '';
   Completer<void>? _finalizeCompleter;
 
   String _eduAiMode = 'bot';
@@ -2470,8 +2475,18 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     if (_isProcessing || _isTranscribing) return;
     if (_isRecording) {
       await _stopAndConvertVoice();
-    } else {
+      return;
+    }
+    if (_isStarting) return;
+    _isStarting = true;
+    try {
       await _startContinuousVoice();
+    } catch (e) {
+      if (mounted) {
+        setState(() => widget.messages.add({'role': 'ai', 'text': 'Voice error: $e'}));
+      }
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -2479,6 +2494,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     final resolved = await _resolveTranscriptionProvider();
     final transProv = resolved['provider'] ?? 'stt';
     final transKey = resolved['key'] ?? '';
+    _liveTranscript = '';
 
     if (transProv == 'stt') {
       await _startContinuousSttFallback();
@@ -2504,6 +2520,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   Future<void> _startGeminiLiveVoice(String geminiKey) async {
     _liveBaseText = _inputCtrl.text.trim();
     _liveTranscript = '';
+    _liveFinal = '';
     _liveHadTranscript = false;
     _wsSetupDone = false;
     _pendingPcm.clear();
@@ -2511,7 +2528,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     _finalizeCompleter = null;
 
     final pcmStream = await _recorder.startStream(
-      const RecordConfig(
+      RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: 16000,
         numChannels: 1,
@@ -2552,7 +2569,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       }
     });
 
-    // Connect Live Transcribe WebSocket in parallel so 0ms startup delay
     try {
       final wsUrl =
           'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$geminiKey';
@@ -2582,18 +2598,27 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
             final sc = msg['serverContent'];
             if (sc is Map) {
+              // কথা বলার সময়কার preview
+              final interim = sc['interimInputTranscription'];
+              if (interim is Map) {
+                final t = '${interim['text'] ?? ''}'.trim();
+                if (t.isNotEmpty) {
+                  _liveTranscript = '$_liveFinal $t'.trim();
+                  _updateInputWithLiveText();
+                }
+              }
+              // Final text
               final it = sc['inputTranscription'];
               if (it is Map) {
                 final t = '${it['text'] ?? ''}'.trim();
                 if (t.isNotEmpty) {
+                  _liveFinal = '$_liveFinal $t'.trim();
+                  _liveTranscript = _liveFinal;
                   _liveHadTranscript = true;
-                  _liveTranscript = t;
                   _updateInputWithLiveText();
-                }
-                if (it['finished'] == true &&
-                    _finalizeCompleter != null &&
-                    !_finalizeCompleter!.isCompleted) {
-                  _finalizeCompleter!.complete();
+                  if (_finalizeCompleter != null && !_finalizeCompleter!.isCompleted) {
+                    _finalizeCompleter!.complete();
+                  }
                 }
               }
               if (sc['turnComplete'] == true &&
@@ -2627,7 +2652,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         },
       }));
     } catch (_) {
-      // Live WebSocket unavailable; PCM backup buffer will cleanly handle transcription on Stop
       _ws = null;
       _wsSetupDone = false;
     }
@@ -2653,7 +2677,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     final filePath = '${tmpDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
 
     await _recorder.start(
-      const RecordConfig(
+      RecordConfig(
         encoder: AudioEncoder.aacLc,
         bitRate: 64000,
         sampleRate: 16000,
@@ -2720,14 +2744,13 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     });
 
     try {
-      // 1) If Live WebSocket was active, finalize and get instantaneous result
       if (_ws != null && _wsSetupDone) {
         _finalizeCompleter = Completer<void>();
         try {
           _ws!.add(jsonEncode({
             'realtimeInput': {'activityEnd': <String, dynamic>{}},
           }));
-          await _finalizeCompleter!.future.timeout(const Duration(milliseconds: 1800));
+          await _finalizeCompleter!.future.timeout(const Duration(milliseconds: 3000));
         } catch (_) {}
       }
       await _closeLiveWs();
@@ -2738,19 +2761,13 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         return;
       }
 
-      // 2) Fallback: transcribe buffered PCM (wrapped as WAV) or recorded m4a file
       final pcmBytes = _pcmBackupBuffer.takeBytes();
       if (pcmBytes.length > 1600) {
         final wavBytes = _wrapPcmWithWavHeader(pcmBytes);
         final text = await _transcribeAudioBytes(wavBytes, 'audio/wav', 'voice.wav');
         if (mounted && text.isNotEmpty) {
-          _liveBaseText.isEmpty
-              ? _appendTranscribedText(text)
-              : setState(() {
-                  final combined = '$_liveBaseText $text';
-                  _inputCtrl.text = combined;
-                  _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
-                });
+          _liveTranscript = text;
+          _updateInputWithLiveText();
         }
       } else if (path != null) {
         final file = File(path);
@@ -2816,9 +2833,10 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     }
     if (mounted) {
       setState(() {
-        if (_liveBaseText.isNotEmpty && _liveHadTranscript) {
+        if (_liveTranscript.isNotEmpty) {
           _inputCtrl.text = _liveBaseText;
           _inputCtrl.selection = TextSelection.collapsed(offset: _liveBaseText.length);
+          _liveTranscript = '';
         }
         _isRecording = false;
         _usingSttFallback = false;
@@ -2910,12 +2928,37 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     const timeout = Duration(seconds: 25);
 
     if (prov == 'gemini') {
-      // Dedicated fast ASR model first (gemini-transcribe-1)
       final b64 = base64Encode(bytes);
       var res = await _httpClient
           .post(
+            Uri.parse('https://generativelanguage.googleapis.com/v1beta/interactions'),
+            headers: {'Content-Type': 'application/json', 'x-goog-api-key': key},
+            body: jsonEncode({
+              'model': 'gemini-transcribe-1',
+              'input': [
+                {'type': 'audio', 'data': b64, 'mime_type': mimeType},
+              ],
+            }),
+          )
+          .timeout(timeout);
+
+      if (res.statusCode == 200) {
+        final out = StringBuffer();
+        final data = jsonDecode(res.body);
+        for (final step in (data['steps'] as List? ?? [])) {
+          if (step['type'] != 'model_output') continue;
+          for (final c in (step['content'] as List? ?? [])) {
+            if (c['type'] == 'text') out.write(c['text']);
+          }
+        }
+        return out.toString().trim();
+      }
+
+      // Fallback
+      res = await _httpClient
+          .post(
             Uri.parse(
-              'https://generativelanguage.googleapis.com/v1beta/models/gemini-transcribe-1:generateContent?key=$key',
+              'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=$key',
             ),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({
@@ -2923,44 +2966,21 @@ class _AIChatSheetState extends State<_AIChatSheet> {
                 {
                   'parts': [
                     {
+                      'text':
+                          'Transcribe the audio verbatim. Speaker may mix Bengali (বাংলা) and English. Write Bengali in বাংলা script and English words/numbers in English. Output ONLY the plain text.'
+                    },
+                    {
                       'inlineData': {'mimeType': mimeType, 'data': b64},
                     }
                   ]
                 }
               ],
+              'generationConfig': {
+                'thinkingConfig': {'thinkingLevel': 'minimal'},
+              },
             }),
           )
           .timeout(timeout);
-
-      // Fallback to gemini-helium audio if needed
-      if (res.statusCode == 400 || res.statusCode == 404) {
-        res = await _httpClient
-            .post(
-              Uri.parse(
-                'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=$key',
-              ),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({
-                'contents': [
-                  {
-                    'parts': [
-                      {
-                        'text':
-                            'Transcribe the audio verbatim. Speaker may mix Bengali (বাংলা) and English. Write Bengali in বাংলা script and English words/numbers in English. Output ONLY the plain text.'
-                      },
-                      {
-                        'inlineData': {'mimeType': mimeType, 'data': b64},
-                      }
-                    ]
-                  }
-                ],
-                'generationConfig': {
-                  'thinkingConfig': {'thinkingLevel': 'minimal'},
-                },
-              }),
-            )
-            .timeout(timeout);
-      }
 
       if (res.statusCode != 200) {
         throw Exception('Gemini (${res.statusCode}): ${_extractErrMsg(res.body)}');
@@ -3324,7 +3344,12 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   }
 
   JsonMap _parseJsonSafely(String raw) {
-    final cleaned = raw.replaceAll('```json', '').replaceAll('```', '').trim();
+    var cleaned = raw.trim();
+    if (cleaned.startsWith('```')) {
+      cleaned = cleaned
+          .replaceFirst(RegExp(r'^```(?:json)?\s*'), '')
+          .replaceFirst(RegExp(r'\s*```$'), '');
+    }
     try {
       return jsonDecode(cleaned) as JsonMap;
     } catch (_) {
@@ -3352,6 +3377,16 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     });
     _scrollToBottom();
 
+    // Sheet বন্ধ হলেও reply chat history-তে থাকবে
+    void showAi(String msg) {
+      if (streamBubbleIdx != null) {
+        widget.messages[streamBubbleIdx!]['text'] = msg;
+      } else {
+        widget.messages.add({'role': 'ai', 'text': msg});
+      }
+      if (mounted) setState(() {});
+    }
+
     try {
       final now = DateTime.now();
       final historyTurns = _buildHistoryTurns(prevMessages, isIntelligent ? 8 : 4);
@@ -3365,14 +3400,14 @@ Selected date: ${widget.selectedDateKey}
 Saved data: ${jsonEncode(widget.costNotes)}
 
 STRICT RULES:
-1. CATEGORY = SPECIFIC ENGLISH NAME: Whenever user mentions an item/food/expense (even in Bengali, e.g., "গ্রিল", "চা", "পরোটা", "রিক্সা ভাড়া"), convert that specific item name into clean ENGLISH Title Case and put it as "category" (e.g., "Grill", "Tea", "Paratha", "Rickshaw Fare"). Do NOT put generic "Food" when a specific item is named! Put optional short context in "item" (or leave "" if none). If no amount is mentioned, set "amount": 0.
+1. CATEGORY = SPECIFIC ENGLISH NAME: Whenever user mentions an item/food/expense (even in Bengali, e.g., "গ্রিল", "চা", "পরোটা", "রিক্সা ভাড়া"), convert that specific item name into clean ENGLISH Title Case and put it as "category" (e.g., "Grill", "Tea", "Paratha", "Rickshaw Fare"). Do NOT put generic "Food" when a specific item is named! Put optional short context in "item" (or leave "" if none). If no amount is mentioned, set "amount": 0.
 2. TIME RULE: Set "time" based ONLY on what the user says:
    - "সকালে"/morning -> "08:00 AM"
    - "দুপুরে"/noon -> "12:00 PM"
    - "বিকালে"/afternoon -> "04:00 PM"
-   - "সন্ধ্যায়"/evening -> "06:30 PM"
+   - "সন্ধ্যায়"/evening -> "06:30 PM"
    - "রাতে"/night -> "09:00 PM"
-   - Specific time (e.g. "৩টায়") -> "03:00 PM"
+   - Specific time (e.g. "৩টায়") -> "03:00 PM"
    - If user does NOT mention time or time-of-day, set "time": "Not Mentioned".
 3. MULTI-DATE & UPDATE: Return one object in "operations" per date. To update an existing item on a date, use "action": "replace" and return the complete updated "routines" & "expenses" lists for that date.
 4. QUESTIONS: For questions/summaries, set "operations": [] and write a direct, concise answer in "reply".
@@ -3459,36 +3494,11 @@ Respond ONLY with valid JSON ("reply" MUST be the FIRST key so it streams immedi
         await widget.onEduAction(ai);
       }
 
-      if (mounted) {
-        setState(() {
-          if (streamBubbleIdx != null) {
-            widget.messages[streamBubbleIdx!]['text'] = reply;
-          } else {
-            widget.messages.add({'role': 'ai', 'text': reply});
-          }
-        });
-      }
+      showAi(reply);
     } on TimeoutException {
-      if (mounted) {
-        setState(() {
-          const msg = 'Timed out. Check internet or API key.';
-          if (streamBubbleIdx != null) {
-            widget.messages[streamBubbleIdx!]['text'] = msg;
-          } else {
-            widget.messages.add({'role': 'ai', 'text': msg});
-          }
-        });
-      }
+      showAi('Timed out. Check internet or API key.');
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          if (streamBubbleIdx != null) {
-            widget.messages[streamBubbleIdx!]['text'] = '$e';
-          } else {
-            widget.messages.add({'role': 'ai', 'text': '$e'});
-          }
-        });
-      }
+      showAi('$e');
     } finally {
       if (mounted) setState(() => _isProcessing = false);
       _scrollToBottom();
@@ -3502,7 +3512,7 @@ Respond ONLY with valid JSON ("reply" MUST be the FIRST key so it streams immedi
       _lastScrollTime = now;
     }
     Future.delayed(const Duration(milliseconds: 60), () {
-      if (_scrollCtrl.hasClients) {
+      if (mounted && _scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
           _scrollCtrl.position.maxScrollExtent,
           duration: const Duration(milliseconds: 160),
