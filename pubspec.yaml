@@ -1,7 +1,7 @@
 name: voice_notes
-description: Personal AI Voice Assistant for Routine & Expense Tracking.
+description: Personal AI Voice Assistant for Cost & Educational Notes.
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+1
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -13,6 +13,7 @@ dependencies:
   shared_preferences: ^2.3.2
   record: ^6.2.0
   path_provider: ^2.1.4
+  image_picker: ^1.1.2
 
 flutter:
   uses-material-design: true
