@@ -83,14 +83,12 @@ class ApiKeyScreen extends StatefulWidget {
 
 class _ApiKeyScreenState extends State<ApiKeyScreen> {
   final _controller = TextEditingController();
-  String _selectedModel = 'gemini-3.5-flash-lite';
 
   Future<void> _save() async {
     final key = _controller.text.trim();
     if (key.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('gemini_api_key', key);
-    await prefs.setString('gemini_model', _selectedModel);
     widget.onSaved();
   }
 
@@ -123,14 +121,6 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      _modelPill('gemini-3.5-flash-lite', 'Fastest'),
-                      const SizedBox(width: 8),
-                      _modelPill('gemini-3.8-flash', 'Smart'),
-                    ],
-                  ),
                   const SizedBox(height: 20),
                   SizedBox(
                     width: double.infinity,
@@ -153,36 +143,17 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
       ),
     );
   }
+}
 
-  Widget _modelPill(String modelId, String label) {
-    final active = _selectedModel == modelId;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _selectedModel = modelId),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: active
-                ? const Color(0xFF64DFDF).withValues(alpha: 0.2)
-                : Colors.white.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: active ? const Color(0xFF64DFDF) : Colors.white.withValues(alpha: 0.1),
-            ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: active ? const Color(0xFF80FFDB) : Colors.white70,
-            ),
-          ),
-        ),
-      ),
-    );
+// ==================== DEEP JSON HELPERS ====================
+
+dynamic _deepMutable(dynamic data) {
+  if (data is Map) {
+    return data.map((k, v) => MapEntry('$k', _deepMutable(v)));
+  } else if (data is List) {
+    return data.map((e) => _deepMutable(e)).toList();
   }
+  return data;
 }
 
 // ==================== MAIN HOME SCREEN ====================
@@ -201,6 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // Cost Note State
   DateTime _selectedDate = DateTime.now();
   Map<String, dynamic> _costNotes = {};
+  List<Map<String, dynamic>> _costTrash = [];
   final List<Map<String, String>> _costChat = [];
 
   // Educational Note State
@@ -208,9 +180,11 @@ class _HomeScreenState extends State<HomeScreen> {
     'id': 'root',
     'name': 'Home',
     'type': 'folder',
+    'pinned': false,
     'children': <dynamic>[],
   };
   List<Map<String, dynamic>> _eduPath = [];
+  List<Map<String, dynamic>> _eduTrash = [];
   final List<Map<String, String>> _eduChat = [];
 
   @override
@@ -226,15 +200,26 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _loadAllLocalData() async {
     final prefs = await SharedPreferences.getInstance();
     final rawCost = prefs.getString('local_notes_v1');
+    final rawCostTrash = prefs.getString('cost_trash_v1');
     final rawEdu = prefs.getString('local_edu_v1');
+    final rawEduTrash = prefs.getString('edu_trash_v1');
+
     if (!mounted) return;
     setState(() {
       if (rawCost != null) {
-        _costNotes = Map<String, dynamic>.from(jsonDecode(rawCost) as Map);
+        _costNotes = _deepMutable(jsonDecode(rawCost)) as Map<String, dynamic>;
+      }
+      if (rawCostTrash != null) {
+        _costTrash = (_deepMutable(jsonDecode(rawCostTrash)) as List)
+            .cast<Map<String, dynamic>>();
       }
       if (rawEdu != null) {
-        _eduRoot = Map<String, dynamic>.from(jsonDecode(rawEdu) as Map);
+        _eduRoot = _deepMutable(jsonDecode(rawEdu)) as Map<String, dynamic>;
         _eduPath = [_eduRoot];
+      }
+      if (rawEduTrash != null) {
+        _eduTrash = (_deepMutable(jsonDecode(rawEduTrash)) as List)
+            .cast<Map<String, dynamic>>();
       }
     });
   }
@@ -242,27 +227,108 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _saveCostData() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('local_notes_v1', jsonEncode(_costNotes));
+    await prefs.setString('cost_trash_v1', jsonEncode(_costTrash));
   }
 
   Future<void> _saveEduData() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('local_edu_v1', jsonEncode(_eduRoot));
+    await prefs.setString('edu_trash_v1', jsonEncode(_eduTrash));
   }
 
   Map<String, dynamic> _getDayData(String key) {
     final existing = _costNotes[key];
-    if (existing is Map) {
-      final m = Map<String, dynamic>.from(existing);
-      return {
-        'routines': (m['routines'] as List? ?? [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList(),
-        'expenses': (m['expenses'] as List? ?? [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList(),
-      };
+    if (existing is Map<String, dynamic>) {
+      existing['routines'] ??= <dynamic>[];
+      existing['expenses'] ??= <dynamic>[];
+      return existing;
     }
-    return {'routines': <Map<String, dynamic>>[], 'expenses': <Map<String, dynamic>>[]};
+    return {'routines': <dynamic>[], 'expenses': <dynamic>[]};
+  }
+
+  void _showToast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg, style: const TextStyle(color: Colors.white)),
+        backgroundColor: Colors.black87,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  // ==================== FULL DETAIL VIEW DIALOG ====================
+
+  void _showFullDetailDialog({
+    required String title,
+    String? badge,
+    String? subInfo,
+    String? imagePath,
+    VoidCallback? onEdit,
+    VoidCallback? onDelete,
+  }) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141B2D),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (badge != null && badge.isNotEmpty) _buildCategoryBadge(badge),
+              if (subInfo != null && subInfo.isNotEmpty) ...[
+                Text(
+                  subInfo,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF80FFDB),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (title.isNotEmpty)
+                Text(
+                  title,
+                  style: const TextStyle(fontSize: 17, height: 1.45, color: Colors.white),
+                ),
+              if (imagePath != null && File(imagePath).existsSync()) ...[
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.file(File(imagePath), fit: BoxFit.contain),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          if (onDelete != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                onDelete();
+              },
+              child: const Text('Delete', style: TextStyle(color: Color(0xFFFF5E7E))),
+            ),
+          if (onEdit != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                onEdit();
+              },
+              child: const Text('Edit', style: TextStyle(color: Color(0xFF64DFDF))),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close', style: TextStyle(color: Colors.white60)),
+          ),
+        ],
+      ),
+    );
   }
 
   // ==================== CALENDAR MODAL ====================
@@ -381,7 +447,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== MANUAL COST ADD / EDIT ====================
+  // ==================== COST NOTE ACTIONS & TRASH ====================
 
   Future<void> _manualAddCost() async {
     final titleCtrl = TextEditingController();
@@ -436,7 +502,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              _dialogInput(catCtrl, 'Category (e.g. নাস্তা)'),
+              _dialogInput(catCtrl, 'Category'),
               const SizedBox(height: 8),
               _dialogInput(titleCtrl, isExpense ? 'Item' : 'Note'),
               if (isExpense) ...[
@@ -490,11 +556,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _editCostItem(String type, int index) async {
     final key = _dateKey(_selectedDate);
     final data = _getDayData(key);
-    final list = data[type] as List<Map<String, dynamic>>;
-    final item = list[index];
+    final list = data[type] as List;
+    final item = list[index] as Map<String, dynamic>;
 
     final catCtrl = TextEditingController(text: '${item['category'] ?? ''}');
-    final titleCtrl = TextEditingController(text: '${type == 'expenses' ? item['item'] : item['text']}');
+    final titleCtrl =
+        TextEditingController(text: '${type == 'expenses' ? item['item'] : item['text']}');
     final amtCtrl = TextEditingController(text: '${item['amount'] ?? ''}');
 
     await showDialog(
@@ -544,16 +611,132 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _deleteCostItem(String type, int index) async {
+  Future<void> _moveCostToTrash(String type, int index) async {
     final key = _dateKey(_selectedDate);
     final data = _getDayData(key);
-    (data[type] as List).removeAt(index);
+    final removed = (data[type] as List).removeAt(index) as Map<String, dynamic>;
+    _costTrash.insert(0, {
+      'date': key,
+      'type': type,
+      'item': removed,
+    });
     _costNotes[key] = data;
     await _saveCostData();
     setState(() {});
   }
 
-  // ==================== EDUCATIONAL NOTE ACTIONS ====================
+  void _openCostRecycleBin() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setTrashState) => GlassSheet(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.55,
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Recycle Bin',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF80FFDB),
+                      ),
+                    ),
+                    if (_costTrash.isNotEmpty)
+                      TextButton(
+                        onPressed: () async {
+                          _costTrash.clear();
+                          await _saveCostData();
+                          setTrashState(() {});
+                          setState(() {});
+                        },
+                        child: const Text('All Clear',
+                            style: TextStyle(color: Color(0xFFFF5E7E), fontSize: 13)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: _costTrash.isEmpty
+                      ? Center(
+                          child: Icon(Icons.delete_outline_rounded,
+                              size: 44, color: Colors.white.withValues(alpha: 0.15)),
+                        )
+                      : ListView.builder(
+                          itemCount: _costTrash.length,
+                          itemBuilder: (_, idx) {
+                            final t = _costTrash[idx];
+                            final type = t['type'] as String;
+                            final item = t['item'] as Map<String, dynamic>;
+                            final title = type == 'expenses'
+                                ? '${item['item']} (৳${item['amount']})'
+                                : '${item['text']}';
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: GlassCard(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('${t['date']} • ${item['category'] ?? ''}',
+                                              style: const TextStyle(
+                                                  fontSize: 10.5, color: Color(0xFF64DFDF))),
+                                          Text(title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 13.5)),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.restore_rounded,
+                                          size: 20, color: Color(0xFF80FFDB)),
+                                      onPressed: () async {
+                                        final dateKey = t['date'] as String;
+                                        final d = _getDayData(dateKey);
+                                        (d[type] as List).add(item);
+                                        _costNotes[dateKey] = d;
+                                        _costTrash.removeAt(idx);
+                                        await _saveCostData();
+                                        setTrashState(() {});
+                                        setState(() {});
+                                      },
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_forever_rounded,
+                                          size: 20, color: Color(0xFFFF5E7E)),
+                                      onPressed: () async {
+                                        _costTrash.removeAt(idx);
+                                        await _saveCostData();
+                                        setTrashState(() {});
+                                        setState(() {});
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ==================== EDUCATIONAL NOTE ACTIONS & TRASH ====================
 
   Map<String, dynamic> get _currentEduNode => _eduPath.last;
 
@@ -584,6 +767,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   'id': '${DateTime.now().millisecondsSinceEpoch}',
                   'name': name,
                   'type': 'folder',
+                  'pinned': false,
                   'children': <dynamic>[],
                 });
               } else {
@@ -591,6 +775,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   'id': '${DateTime.now().millisecondsSinceEpoch}',
                   'name': name,
                   'type': 'note',
+                  'pinned': false,
                   'items': <dynamic>[],
                 });
               }
@@ -601,6 +786,202 @@ class _HomeScreenState extends State<HomeScreen> {
             child: const Text('Create'),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _togglePinEduNode(Map<String, dynamic> node) async {
+    final currentlyPinned = node['pinned'] == true;
+    if (currentlyPinned) {
+      node['pinned'] = false;
+    } else {
+      final children = _currentEduNode['children'] as List;
+      final pinCount = children.where((c) => (c as Map)['pinned'] == true).length;
+      if (pinCount >= 3) {
+        _showToast('Max 3 pins per folder');
+        return;
+      }
+      node['pinned'] = true;
+    }
+    await _saveEduData();
+    setState(() {});
+  }
+
+  Future<void> _moveEduNodeToTrash(Map<String, dynamic> node) async {
+    final children = _currentEduNode['children'] as List;
+    children.remove(node);
+    _eduTrash.insert(0, {
+      'kind': 'node',
+      'parentPathNames': _eduPath.map((e) => '${e['name']}').toList(),
+      'data': node,
+    });
+    await _saveEduData();
+    setState(() {});
+  }
+
+  Future<void> _moveEduItemToTrash(int idx) async {
+    final items = _currentEduNode['items'] as List;
+    final removed = items.removeAt(idx) as Map<String, dynamic>;
+    _eduTrash.insert(0, {
+      'kind': 'item',
+      'parentPathNames': _eduPath.map((e) => '${e['name']}').toList(),
+      'data': removed,
+    });
+    await _saveEduData();
+    setState(() {});
+  }
+
+  Future<void> _restoreEduTrash(int idx) async {
+    final entry = _eduTrash.removeAt(idx);
+    final pathNames = (entry['parentPathNames'] as List).map((e) => '$e').toList();
+    final data = entry['data'] as Map<String, dynamic>;
+
+    // Walk from _eduRoot along pathNames
+    Map<String, dynamic> cursor = _eduRoot;
+    for (int i = 1; i < pathNames.length; i++) {
+      final targetName = pathNames[i];
+      if (cursor['type'] == 'folder') {
+        final children = cursor['children'] as List;
+        final match = children.cast<Map<String, dynamic>?>().firstWhere(
+              (c) => c?['name'] == targetName,
+              orElse: () => null,
+            );
+        if (match != null) {
+          cursor = match;
+        } else {
+          break;
+        }
+      }
+    }
+
+    if (entry['kind'] == 'item' && cursor['type'] == 'note') {
+      (cursor['items'] as List).add(data);
+    } else if (entry['kind'] == 'node' && cursor['type'] == 'folder') {
+      (cursor['children'] as List).add(data);
+    } else {
+      // Fallback to Home
+      if (entry['kind'] == 'node') {
+        (_eduRoot['children'] as List).add(data);
+      } else {
+        (_eduRoot['children'] as List).add({
+          'id': '${DateTime.now().millisecondsSinceEpoch}',
+          'name': 'Restored',
+          'type': 'note',
+          'pinned': false,
+          'items': [data],
+        });
+      }
+    }
+
+    await _saveEduData();
+    setState(() {});
+  }
+
+  void _openEduRecycleBin() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setTrashState) => GlassSheet(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.55,
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Recycle Bin',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF80FFDB),
+                      ),
+                    ),
+                    if (_eduTrash.isNotEmpty)
+                      TextButton(
+                        onPressed: () async {
+                          _eduTrash.clear();
+                          await _saveEduData();
+                          setTrashState(() {});
+                          setState(() {});
+                        },
+                        child: const Text('All Clear',
+                            style: TextStyle(color: Color(0xFFFF5E7E), fontSize: 13)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: _eduTrash.isEmpty
+                      ? Center(
+                          child: Icon(Icons.delete_outline_rounded,
+                              size: 44, color: Colors.white.withValues(alpha: 0.15)),
+                        )
+                      : ListView.builder(
+                          itemCount: _eduTrash.length,
+                          itemBuilder: (_, idx) {
+                            final t = _eduTrash[idx];
+                            final kind = t['kind'] as String;
+                            final data = t['data'] as Map<String, dynamic>;
+                            final pathStr = (t['parentPathNames'] as List).join(' › ');
+                            final title = kind == 'node'
+                                ? '${data['name']}'
+                                : '${(data['text'] ?? '').toString().isNotEmpty ? data['text'] : 'Image'}';
+
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: GlassCard(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(pathStr,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 10.5, color: Color(0xFF64DFDF))),
+                                          Text(title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 13.5)),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.restore_rounded,
+                                          size: 20, color: Color(0xFF80FFDB)),
+                                      onPressed: () async {
+                                        await _restoreEduTrash(idx);
+                                        setTrashState(() {});
+                                      },
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_forever_rounded,
+                                          size: 20, color: Color(0xFFFF5E7E)),
+                                      onPressed: () async {
+                                        _eduTrash.removeAt(idx);
+                                        await _saveEduData();
+                                        setTrashState(() {});
+                                        setState(() {});
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -672,14 +1053,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _editEduItem(int idx) async {
     final items = _currentEduNode['items'] as List;
-    final item = items[idx] as Map;
+    final item = items[idx] as Map<String, dynamic>;
     final ctrl = TextEditingController(text: '${item['text'] ?? ''}');
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF141B2D),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        content: _dialogInput(ctrl, 'Edit Note'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 4,
+          style: const TextStyle(color: Colors.white),
+          decoration: InputDecoration(
+            hintText: 'Edit Note',
+            filled: true,
+            fillColor: Colors.white.withValues(alpha: 0.06),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -703,6 +1097,59 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // ==================== TREE HELPERS FOR MOVE / COPY / ADD ====================
+
+  Map<String, dynamic>? _findNodeByNameRecursive(
+      Map<String, dynamic> current, String name, List<Map<String, dynamic>> outParent) {
+    if (current['type'] != 'folder') return null;
+    final children = current['children'] as List;
+    for (final c in children) {
+      final child = c as Map<String, dynamic>;
+      if ('${child['name']}'.toLowerCase() == name.toLowerCase()) {
+        outParent.add(current);
+        return child;
+      }
+      if (child['type'] == 'folder') {
+        final found = _findNodeByNameRecursive(child, name, outParent);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _navigateOrCreateFolderPath(List<String> folderNames) {
+    Map<String, dynamic> cursor = _eduRoot;
+    List<Map<String, dynamic>> path = [_eduRoot];
+
+    for (final seg in folderNames) {
+      final name = seg.trim();
+      if (name.isEmpty || name.toLowerCase() == 'home') continue;
+      if (cursor['type'] != 'folder') break;
+      final children = cursor['children'] as List;
+      Map<String, dynamic>? found;
+      for (final c in children) {
+        final m = c as Map<String, dynamic>;
+        if ('${m['name']}'.toLowerCase() == name.toLowerCase() && m['type'] == 'folder') {
+          found = m;
+          break;
+        }
+      }
+      if (found == null) {
+        found = {
+          'id': '${DateTime.now().millisecondsSinceEpoch}_$name',
+          'name': name,
+          'type': 'folder',
+          'pinned': false,
+          'children': <dynamic>[],
+        };
+        children.add(found);
+      }
+      cursor = found;
+      path.add(cursor);
+    }
+    return path;
+  }
+
   // ==================== AI VOICE CHAT SHEET ====================
 
   void _openChatSheet() {
@@ -718,90 +1165,143 @@ class _HomeScreenState extends State<HomeScreen> {
         costNotes: _costNotes,
         eduRoot: _eduRoot,
         eduPath: _eduPath,
-        onCostUpdated: (String targetDate, Map<String, dynamic> updatedDay) async {
-          _costNotes[targetDate] = updatedDay;
+        onCostOperations: (List<Map<String, dynamic>> ops) async {
+          DateTime? lastDate;
+          for (final op in ops) {
+            final targetDate = '${op['date'] ?? _dateKey(_selectedDate)}';
+            final action = '${op['action'] ?? 'add'}';
+            final dayData = _getDayData(targetDate);
+
+            final newRoutines = (op['routines'] as List? ?? [])
+                .map((e) => _deepMutable(e) as Map<String, dynamic>)
+                .toList();
+            final newExpenses = (op['expenses'] as List? ?? [])
+                .map((e) => _deepMutable(e) as Map<String, dynamic>)
+                .toList();
+
+            if (action == 'replace') {
+              dayData['routines'] = newRoutines;
+              dayData['expenses'] = newExpenses;
+            } else {
+              (dayData['routines'] as List).addAll(newRoutines);
+              (dayData['expenses'] as List).addAll(newExpenses);
+            }
+            _costNotes[targetDate] = dayData;
+            final p = DateTime.tryParse(targetDate);
+            if (p != null) lastDate = p;
+          }
           await _saveCostData();
-          final parsed = DateTime.tryParse(targetDate);
-          if (mounted) {
-            setState(() {
-              if (parsed != null) _selectedDate = parsed;
-            });
+          if (mounted && lastDate != null) {
+            setState(() => _selectedDate = lastDate!);
+          } else if (mounted) {
+            setState(() {});
           }
         },
-        onEduUpdated: (List<String> targetPathNames, List<String> newItems) async {
-          // Navigate or create folders/note along targetPathNames
-          Map<String, dynamic> cursor = _eduRoot;
-          List<Map<String, dynamic>> newPath = [_eduRoot];
+        onEduAction: (Map<String, dynamic> ai) async {
+          final mode = '${ai['mode'] ?? 'answer'}';
+          if (mode == 'add_edu') {
+            final targetPath = (ai['target_path'] as List? ?? []).map((e) => '$e').toList();
+            final newItems = (ai['new_items'] as List? ?? []).map((e) => '$e').toList();
 
-          for (int i = 0; i < targetPathNames.length; i++) {
-            final segName = targetPathNames[i].trim();
-            if (segName.isEmpty || segName.toLowerCase() == 'home') continue;
-            final isLast = (i == targetPathNames.length - 1);
+            Map<String, dynamic> cursor = _eduRoot;
+            List<Map<String, dynamic>> newPath = [_eduRoot];
+
+            final cleanSegs = targetPath
+                .where((s) => s.trim().isNotEmpty && s.trim().toLowerCase() != 'home')
+                .toList();
+
+            for (int i = 0; i < cleanSegs.length; i++) {
+              final segName = cleanSegs[i].trim();
+              final isLast = (i == cleanSegs.length - 1);
+              if (cursor['type'] == 'folder') {
+                final children = cursor['children'] as List;
+                Map<String, dynamic>? found;
+                for (final c in children) {
+                  final m = c as Map<String, dynamic>;
+                  if ('${m['name']}'.toLowerCase() == segName.toLowerCase()) {
+                    found = m;
+                    break;
+                  }
+                }
+                if (found == null) {
+                  found = isLast
+                      ? {
+                          'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
+                          'name': segName,
+                          'type': 'note',
+                          'pinned': false,
+                          'items': <dynamic>[],
+                        }
+                      : {
+                          'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
+                          'name': segName,
+                          'type': 'folder',
+                          'pinned': false,
+                          'children': <dynamic>[],
+                        };
+                  children.add(found);
+                }
+                cursor = found;
+                newPath.add(cursor);
+              }
+            }
 
             if (cursor['type'] == 'folder') {
               final children = cursor['children'] as List;
-              Map<String, dynamic>? found;
+              Map<String, dynamic>? quickNote;
               for (final c in children) {
-                if ((c['name'] as String).toLowerCase() == segName.toLowerCase()) {
-                  found = Map<String, dynamic>.from(c as Map);
-                  // Keep reference to actual object in tree
-                  final idx = children.indexOf(c);
-                  children[idx] = found;
+                final m = c as Map<String, dynamic>;
+                if (m['type'] == 'note') {
+                  quickNote = m;
                   break;
                 }
               }
-              if (found == null) {
-                found = isLast
-                    ? {
-                        'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
-                        'name': segName,
-                        'type': 'note',
-                        'items': <dynamic>[],
-                      }
-                    : {
-                        'id': '${DateTime.now().millisecondsSinceEpoch}_$i',
-                        'name': segName,
-                        'type': 'folder',
-                        'children': <dynamic>[],
-                      };
-                children.add(found);
+              if (quickNote == null) {
+                quickNote = {
+                  'id': '${DateTime.now().millisecondsSinceEpoch}',
+                  'name': 'Notes',
+                  'type': 'note',
+                  'pinned': false,
+                  'items': <dynamic>[],
+                };
+                children.add(quickNote);
               }
-              cursor = found;
+              cursor = quickNote;
               newPath.add(cursor);
             }
-          }
 
-          if (cursor['type'] == 'folder') {
-            // If path ended at a folder, add/create a 'Quick Notes' note inside
-            final children = cursor['children'] as List;
-            Map<String, dynamic>? quickNote;
-            for (final c in children) {
-              if (c['type'] == 'note') {
-                quickNote = c as Map<String, dynamic>;
-                break;
+            final items = cursor['items'] as List;
+            for (final txt in newItems) {
+              items.add({'text': txt, 'imagePath': null});
+            }
+            await _saveEduData();
+            if (mounted) setState(() => _eduPath = newPath);
+          } else if (mode == 'move_edu' || mode == 'copy_edu') {
+            final sourceName = '${ai['source_name'] ?? ''}'.trim();
+            final destPathNames =
+                (ai['destination_path'] as List? ?? []).map((e) => '$e').toList();
+
+            if (sourceName.isNotEmpty) {
+              final parentRef = <Map<String, dynamic>>[];
+              final targetNode = _findNodeByNameRecursive(_eduRoot, sourceName, parentRef);
+              if (targetNode != null && parentRef.isNotEmpty) {
+                final destPath = _navigateOrCreateFolderPath(destPathNames);
+                final destFolder = destPath.last;
+                if (destFolder['type'] == 'folder') {
+                  if (mode == 'move_edu') {
+                    (parentRef.first['children'] as List).remove(targetNode);
+                    (destFolder['children'] as List).add(targetNode);
+                  } else {
+                    final cloned = _deepMutable(jsonDecode(jsonEncode(targetNode)))
+                        as Map<String, dynamic>;
+                    cloned['id'] = '${DateTime.now().millisecondsSinceEpoch}_copy';
+                    (destFolder['children'] as List).add(cloned);
+                  }
+                  await _saveEduData();
+                  if (mounted) setState(() => _eduPath = destPath);
+                }
               }
             }
-            if (quickNote == null) {
-              quickNote = {
-                'id': '${DateTime.now().millisecondsSinceEpoch}',
-                'name': 'Notes',
-                'type': 'note',
-                'items': <dynamic>[],
-              };
-              children.add(quickNote);
-            }
-            cursor = quickNote;
-            newPath.add(cursor);
-          }
-
-          final items = cursor['items'] as List;
-          for (final txt in newItems) {
-            items.add({'text': txt, 'imagePath': null});
-          }
-
-          await _saveEduData();
-          if (mounted) {
-            setState(() => _eduPath = newPath);
           }
         },
       ),
@@ -829,16 +1329,16 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildCategoryBadge(String? category) {
     if (category == null || category.trim().isEmpty) return const SizedBox.shrink();
     return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      margin: const EdgeInsets.only(right: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
         color: const Color(0xFF64DFDF).withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(7),
       ),
       child: Text(
         category,
         style: TextStyle(
-          fontSize: 10.5,
+          fontSize: 10,
           fontWeight: FontWeight.w500,
           color: const Color(0xFF64DFDF).withValues(alpha: 0.95),
         ),
@@ -855,7 +1355,6 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Column(
                 children: [
-                  // Top Mode Switcher: Cost Note | Educational Note
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                     child: GlassCard(
@@ -869,14 +1368,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-
                   Expanded(
                     child: _mode == 0 ? _buildCostView() : _buildEduView(),
                   ),
                 ],
               ),
-
-              // Bottom Floating Mic Button
               Positioned(
                 bottom: 18,
                 left: 0,
@@ -941,17 +1437,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== COST VIEW ====================
+  // ==================== COMPACT COST VIEW ====================
 
   Widget _buildCostView() {
     final key = _dateKey(_selectedDate);
     final dayData = _getDayData(key);
-    final routines = dayData['routines'] as List<Map<String, dynamic>>;
-    final expenses = dayData['expenses'] as List<Map<String, dynamic>>;
+    final routines = dayData['routines'] as List;
+    final expenses = dayData['expenses'] as List;
 
     num totalExpense = 0;
     for (final e in expenses) {
-      totalExpense += (e['amount'] is num) ? e['amount'] : num.tryParse('${e['amount']}') ?? 0;
+      final m = e as Map;
+      totalExpense += (m['amount'] is num) ? m['amount'] : num.tryParse('${m['amount']}') ?? 0;
     }
 
     return Column(
@@ -966,39 +1463,55 @@ class _HomeScreenState extends State<HomeScreen> {
                   GestureDetector(
                     onTap: _openCalendarModal,
                     child: GlassCard(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       borderRadius: 20,
                       child: Row(
                         children: [
                           const Icon(Icons.calendar_month_rounded,
-                              size: 18, color: Color(0xFF64DFDF)),
-                          const SizedBox(width: 8),
+                              size: 17, color: Color(0xFF64DFDF)),
+                          const SizedBox(width: 6),
                           Text(key,
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   GlassCard(
                     padding: EdgeInsets.zero,
                     borderRadius: 20,
                     child: IconButton(
-                      icon: const Icon(Icons.add, size: 20),
+                      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                      icon: const Icon(Icons.add, size: 19),
                       onPressed: _manualAddCost,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GlassCard(
+                    padding: EdgeInsets.zero,
+                    borderRadius: 20,
+                    child: IconButton(
+                      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 19,
+                        color: _costTrash.isNotEmpty ? const Color(0xFFFF8FA3) : Colors.white60,
+                      ),
+                      onPressed: _openCostRecycleBin,
                     ),
                   ),
                 ],
               ),
               if (totalExpense > 0)
                 GlassCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   borderRadius: 20,
                   child: Text(
                     '৳ $totalExpense',
                     style: const TextStyle(
                       color: Color(0xFF80FFDB),
                       fontWeight: FontWeight.bold,
+                      fontSize: 13.5,
                     ),
                   ),
                 ),
@@ -1015,84 +1528,107 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
                   children: [
                     ...routines.asMap().entries.map((entry) {
                       final i = entry.key;
-                      final item = entry.value;
+                      final item = entry.value as Map<String, dynamic>;
+                      final text = '${item['text'] ?? ''}';
+                      final cat = item['category']?.toString();
+                      final time = '${item['time'] ?? ''}';
                       return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: GlassCard(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          child: Row(
-                            children: [
-                              Text('${item['time'] ?? ''}',
-                                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF64DFDF))),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildCategoryBadge(item['category']?.toString()),
-                                    Text('${item['text'] ?? ''}',
-                                        style: const TextStyle(fontSize: 14.5)),
-                                  ],
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: GestureDetector(
+                          onTap: () => _showFullDetailDialog(
+                            title: text,
+                            badge: cat,
+                            subInfo: time,
+                            onEdit: () => _editCostItem('routines', i),
+                            onDelete: () => _moveCostToTrash('routines', i),
+                          ),
+                          child: GlassCard(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            borderRadius: 14,
+                            child: Row(
+                              children: [
+                                Text(time,
+                                    style:
+                                        const TextStyle(fontSize: 11, color: Color(0xFF64DFDF))),
+                                const SizedBox(width: 8),
+                                _buildCategoryBadge(cat),
+                                Expanded(
+                                  child: Text(
+                                    text,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13.5),
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                icon: Icon(Icons.edit_outlined,
-                                    size: 17, color: Colors.white.withValues(alpha: 0.5)),
-                                onPressed: () => _editCostItem('routines', i),
-                              ),
-                              IconButton(
-                                icon: Icon(Icons.close,
-                                    size: 17, color: Colors.white.withValues(alpha: 0.4)),
-                                onPressed: () => _deleteCostItem('routines', i),
-                              ),
-                            ],
+                                GestureDetector(
+                                  onTap: () => _moveCostToTrash('routines', i),
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: Icon(Icons.close,
+                                        size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );
                     }),
                     ...expenses.asMap().entries.map((entry) {
                       final i = entry.key;
-                      final item = entry.value;
+                      final item = entry.value as Map<String, dynamic>;
+                      final title = '${item['item'] ?? ''}';
+                      final cat = item['category']?.toString();
+                      final time = '${item['time'] ?? ''}';
+                      final amt = '${item['amount'] ?? 0}';
                       return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: GlassCard(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          child: Row(
-                            children: [
-                              Text('${item['time'] ?? ''}',
-                                  style: TextStyle(
-                                      fontSize: 11.5, color: Colors.white.withValues(alpha: 0.5))),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildCategoryBadge(item['category']?.toString()),
-                                    Text('${item['item'] ?? ''}',
-                                        style: const TextStyle(fontSize: 14.5)),
-                                  ],
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: GestureDetector(
+                          onTap: () => _showFullDetailDialog(
+                            title: title,
+                            badge: cat,
+                            subInfo: '$time • ৳$amt',
+                            onEdit: () => _editCostItem('expenses', i),
+                            onDelete: () => _moveCostToTrash('expenses', i),
+                          ),
+                          child: GlassCard(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            borderRadius: 14,
+                            child: Row(
+                              children: [
+                                Text(time,
+                                    style: TextStyle(
+                                        fontSize: 11, color: Colors.white.withValues(alpha: 0.5))),
+                                const SizedBox(width: 8),
+                                _buildCategoryBadge(cat),
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13.5),
+                                  ),
                                 ),
-                              ),
-                              Text('৳${item['amount'] ?? 0}',
-                                  style: const TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF80FFDB))),
-                              IconButton(
-                                icon: Icon(Icons.edit_outlined,
-                                    size: 17, color: Colors.white.withValues(alpha: 0.5)),
-                                onPressed: () => _editCostItem('expenses', i),
-                              ),
-                              IconButton(
-                                icon: Icon(Icons.close,
-                                    size: 17, color: Colors.white.withValues(alpha: 0.4)),
-                                onPressed: () => _deleteCostItem('expenses', i),
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                Text('৳$amt',
+                                    style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF80FFDB))),
+                                GestureDetector(
+                                  onTap: () => _moveCostToTrash('expenses', i),
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: Icon(Icons.close,
+                                        size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );
@@ -1104,7 +1640,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== EDUCATIONAL VIEW ====================
+  // ==================== COMPACT EDUCATIONAL VIEW ====================
 
   Widget _buildEduView() {
     final current = _currentEduNode;
@@ -1152,13 +1688,26 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(width: 8),
               if (isFolder) ...[
                 _chipBtn('+ Folder', () => _createEduNode('folder')),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 _chipBtn('+ Note', () => _createEduNode('note')),
               ] else ...[
                 _chipBtn('+ Text', _addEduText),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 _chipBtn('+ Image', _pickEduImage),
               ],
+              const SizedBox(width: 5),
+              GestureDetector(
+                onTap: _openEduRecycleBin,
+                child: GlassCard(
+                  padding: const EdgeInsets.all(7),
+                  borderRadius: 14,
+                  child: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 16,
+                    color: _eduTrash.isNotEmpty ? const Color(0xFFFF8FA3) : Colors.white70,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -1173,9 +1722,9 @@ class _HomeScreenState extends State<HomeScreen> {
     return GestureDetector(
       onTap: onTap,
       child: GlassCard(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
         borderRadius: 14,
-        child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+        child: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500)),
       ),
     );
   }
@@ -1188,37 +1737,62 @@ class _HomeScreenState extends State<HomeScreen> {
             size: 48, color: Colors.white.withValues(alpha: 0.14)),
       );
     }
+
+    // Sort pinned items to the top
+    final pinned = children.where((c) => (c as Map)['pinned'] == true).toList();
+    final unpinned = children.where((c) => (c as Map)['pinned'] != true).toList();
+    final sorted = [...pinned, ...unpinned];
+
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: children.length,
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+      itemCount: sorted.length,
       itemBuilder: (_, idx) {
-        final node = Map<String, dynamic>.from(children[idx] as Map);
-        children[idx] = node;
+        final node = sorted[idx] as Map<String, dynamic>;
         final isFolder = node['type'] == 'folder';
+        final isPinned = node['pinned'] == true;
         return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: 7),
           child: GestureDetector(
             onTap: () => setState(() => _eduPath.add(node)),
             child: GlassCard(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              borderRadius: 14,
               child: Row(
                 children: [
                   Icon(
                     isFolder ? Icons.folder_rounded : Icons.description_rounded,
                     color: isFolder ? const Color(0xFF64DFDF) : const Color(0xFF80FFDB),
-                    size: 22,
+                    size: 20,
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text('${node['name']}', style: const TextStyle(fontSize: 15)),
+                    child: Text(
+                      '${node['name']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14),
+                    ),
                   ),
-                  IconButton(
-                    icon: Icon(Icons.close, size: 17, color: Colors.white.withValues(alpha: 0.35)),
-                    onPressed: () async {
-                      children.removeAt(idx);
-                      await _saveEduData();
-                      setState(() {});
-                    },
+                  GestureDetector(
+                    onTap: () => _togglePinEduNode(node),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Icon(
+                        isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                        size: 17,
+                        color: isPinned
+                            ? const Color(0xFF80FFDB)
+                            : Colors.white.withValues(alpha: 0.35),
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => _moveEduNodeToTrash(node),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Icon(Icons.close,
+                          size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                    ),
                   ),
                 ],
               ),
@@ -1238,54 +1812,50 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
       itemCount: items.length,
       itemBuilder: (_, idx) {
-        final item = items[idx] as Map;
+        final item = items[idx] as Map<String, dynamic>;
         final imgPath = item['imagePath'] as String?;
         final txt = '${item['text'] ?? ''}';
+        final hasImg = imgPath != null && File(imgPath).existsSync();
         return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: GlassCard(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(txt, style: const TextStyle(fontSize: 14.5)),
+          padding: const EdgeInsets.only(bottom: 7),
+          child: GestureDetector(
+            onTap: () => _showFullDetailDialog(
+              title: txt.isEmpty ? 'Image Note' : txt,
+              imagePath: imgPath,
+              onEdit: txt.isNotEmpty ? () => _editEduItem(idx) : null,
+              onDelete: () => _moveEduItemToTrash(idx),
+            ),
+            child: GlassCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              borderRadius: 14,
+              child: Row(
+                children: [
+                  if (hasImg)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 8),
+                      child: Icon(Icons.image_rounded, size: 18, color: Color(0xFF64DFDF)),
                     ),
-                    if (txt.isNotEmpty)
-                      IconButton(
-                        icon: Icon(Icons.edit_outlined,
-                            size: 17, color: Colors.white.withValues(alpha: 0.5)),
-                        onPressed: () => _editEduItem(idx),
-                      ),
-                    IconButton(
-                      icon: Icon(Icons.close,
-                          size: 17, color: Colors.white.withValues(alpha: 0.35)),
-                      onPressed: () async {
-                        items.removeAt(idx);
-                        await _saveEduData();
-                        setState(() {});
-                      },
+                  Expanded(
+                    child: Text(
+                      txt.isNotEmpty ? txt : 'Image Attachment',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5),
                     ),
-                  ],
-                ),
-                if (imgPath != null && File(imgPath).existsSync()) ...[
-                  const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.file(
-                      File(imgPath),
-                      width: double.infinity,
-                      height: 180,
-                      fit: BoxFit.cover,
+                  ),
+                  GestureDetector(
+                    onTap: () => _moveEduItemToTrash(idx),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Icon(Icons.close,
+                          size: 16, color: Colors.white.withValues(alpha: 0.35)),
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
           ),
         );
@@ -1304,8 +1874,8 @@ class _AIChatSheet extends StatefulWidget {
   final Map<String, dynamic> costNotes;
   final Map<String, dynamic> eduRoot;
   final List<Map<String, dynamic>> eduPath;
-  final Future<void> Function(String targetDate, Map<String, dynamic> updatedDay) onCostUpdated;
-  final Future<void> Function(List<String> targetPathNames, List<String> newItems) onEduUpdated;
+  final Future<void> Function(List<Map<String, dynamic>> ops) onCostOperations;
+  final Future<void> Function(Map<String, dynamic> ai) onEduAction;
 
   const _AIChatSheet({
     required this.apiKey,
@@ -1315,8 +1885,8 @@ class _AIChatSheet extends StatefulWidget {
     required this.costNotes,
     required this.eduRoot,
     required this.eduPath,
-    required this.onCostUpdated,
-    required this.onEduUpdated,
+    required this.onCostOperations,
+    required this.onEduAction,
   });
 
   @override
@@ -1329,6 +1899,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   final _scrollCtrl = ScrollController();
   bool _isRecording = false;
   bool _isProcessing = false;
+  String _eduAiMode = 'bot'; // 'bot' or 'intelligent'
 
   @override
   void dispose() {
@@ -1375,7 +1946,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         'name': node['name'],
         'type': 'folder',
         'children': (node['children'] as List? ?? [])
-            .map((c) => _sanitizeEduForPrompt(Map<String, dynamic>.from(c as Map)))
+            .map((c) => _sanitizeEduForPrompt(c as Map<String, dynamic>))
             .toList(),
       };
     } else {
@@ -1392,64 +1963,72 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
   Future<void> _callAI({String? audioBase64, String? textInput}) async {
     setState(() {
-      widget.messages.add({'role': 'user', 'text': textInput ?? '🎙️ Voice Message'});
+      widget.messages.add({'role': 'user', 'text': textInput ?? '🎙️ Voice'});
       _isProcessing = true;
     });
     _scrollToBottom();
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final model = prefs.getString('gemini_model') ?? 'gemini-3.5-flash-lite';
       final now = DateTime.now();
+      final isIntelligent = widget.isEduMode && _eduAiMode == 'intelligent';
+      final model = isIntelligent ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
+      final thinkingLevel = isIntelligent ? 'low' : 'minimal';
 
       String prompt;
       if (!widget.isEduMode) {
         prompt = '''
 You are an ultra-fast, minimal AI assistant for daily expenses and routines.
 Current real date-time: ${now.toIso8601String()}
-Selected date: ${widget.selectedDateKey}
+Currently selected date: ${widget.selectedDateKey}
 All saved cost/routine data: ${jsonEncode(widget.costNotes)}
 
 Rules:
-1. If user wants to ADD/EDIT expenses or routines:
-   - Summarize long stories into 2-4 words with a short 1-2 word "category".
-   - Resolve relative dates ("গতকাল", "yesterday") to YYYY-MM-DD, else "${widget.selectedDateKey}".
-   - Set "mode": "add" (or "edit" if modifying existing items on target_date, returning full updated lists).
-   - Provide a short confirmation in "reply" (in user's language, e.g., "✅ আজকের সকালের নাস্তায় ৫০ টাকা অ্যাড করা হয়েছে।").
-2. If user ASKS A QUESTION (e.g., total expense on a date, highest spending category in a range, summary):
-   - Calculate accurately from the saved data above.
-   - Set "mode": "answer" and put the clear, concise answer in "reply".
+1. MULTI-DATE SUPPORT: A single voice/text input may mention items for MULTIPLE different dates (e.g., "yesterday 30 taka tea and today 50 taka rickshaw"). Return one object in "operations" per date!
+2. ADDING: Summarize long stories into 2-4 words with a short 1-2 word "category". Use "action": "add".
+3. UPDATING/EDITING EXISTING DATA: If user asks to update/change an existing item on a date (e.g., "change 20 taka lunch to 50 taka and update category"), use "action": "replace" for that date, and return the COMPLETE updated "routines" and "expenses" lists for that date with the requested change applied!
+4. QUESTIONS/SUMMARIES: If user asks a question (total expense, highest category in range, summary), leave "operations": [] and put the clear, concise answer in "reply".
 
 Respond ONLY with JSON:
 {
-  "mode": "add" | "edit" | "answer",
-  "target_date": "YYYY-MM-DD",
-  "reply": "...",
-  "routines": [{"time": "HH:MM AM/PM", "category": "...", "text": "..."}],
-  "expenses": [{"time": "HH:MM AM/PM", "category": "...", "item": "...", "amount": 0}]
+  "reply": "Short helpful reply in user's language",
+  "operations": [
+    {
+      "date": "YYYY-MM-DD",
+      "action": "add" | "replace",
+      "routines": [{"time": "HH:MM AM/PM", "category": "...", "text": "..."}],
+      "expenses": [{"time": "HH:MM AM/PM", "category": "...", "item": "...", "amount": 0}]
+    }
+  ]
 }
 ''';
       } else {
         final currentPathNames = widget.eduPath.map((e) => e['name']).join(' > ');
         final cleanTree = _sanitizeEduForPrompt(widget.eduRoot);
+        final extraIntelligentRule = isIntelligent
+            ? '''
+INTELLIGENT MODE ACTIVE:
+- You also act as an expert tutor. If the user asks a question about ANY study topic, give a DIRECT, SHORT, INFORMATIVE, cleanly structured (bullet points) answer in "reply" with ZERO fluff or extra filler explanation.
+- If the user asks to explain/answer a topic AND save/add it to a specific folder/note, put the concise explanation in "reply" AND set "mode": "add_edu" with "target_path" and "new_items" containing the cleanly summarized points!
+'''
+            : '';
+
         prompt = '''
-You are an ultra-fast, minimal AI study assistant managing nested folders and educational notes.
+You are an AI study assistant managing nested folders and educational notes.
 Currently opened path: $currentPathNames
 Full educational notes tree: ${jsonEncode(cleanTree)}
-
-Rules:
-1. If user wants to ADD notes/learnings:
-   - Summarize concisely into clean bullet points ("new_items": ["..."]).
-   - Determine "target_path": list of folder/note names from root (excluding "Home"), e.g. ["Flutter", "Riverpod"]. If user didn't specify a folder, use the currently opened path (excluding "Home").
-   - Set "mode": "add_edu" and a short confirmation in "reply" (in user's language).
-2. If user asks to SUMMARIZE or asks a question about learned notes in a folder/note:
-   - Set "mode": "answer" and put a clear, structured summary in "reply".
+$extraIntelligentRule
+Actions ("mode"):
+1. "add_edu": Summarize learnings into concise bullet points in "new_items": ["..."]. Set "target_path": ["FolderName", "NoteName"] (excluding "Home"; if unspecified, use current opened path excluding "Home").
+2. "move_edu" or "copy_edu": Move or copy a file/folder. Set "source_name": "exact name of file/folder", and "destination_path": ["TargetFolder", ...].
+3. "answer": Summarize notes or answer questions directly in "reply".
 
 Respond ONLY with JSON:
 {
-  "mode": "add_edu" | "answer",
-  "target_path": ["FolderName", "NoteName"],
-  "new_items": ["..."],
+  "mode": "add_edu" | "move_edu" | "copy_edu" | "answer",
+  "target_path": [],
+  "new_items": [],
+  "source_name": "",
+  "destination_path": [],
   "reply": "..."
 }
 ''';
@@ -1461,7 +2040,6 @@ Respond ONLY with JSON:
         parts.add({'inlineData': {'mimeType': 'audio/mp4', 'data': audioBase64}});
       }
 
-      final thinkingLevel = model == 'gemini-3.5-flash-lite' ? 'minimal' : 'low';
       final url = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${widget.apiKey}',
       );
@@ -1481,50 +2059,24 @@ Respond ONLY with JSON:
               },
             }),
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 15));
 
       if (res.statusCode == 200) {
         final decoded = jsonDecode(res.body);
         final rawText = decoded['candidates'][0]['content']['parts'][0]['text'] as String;
         final clean = rawText.replaceAll('```json', '').replaceAll('```', '').trim();
         final ai = jsonDecode(clean) as Map<String, dynamic>;
-
-        final mode = '${ai['mode'] ?? 'answer'}';
         final reply = '${ai['reply'] ?? 'Done.'}';
 
-        if (!widget.isEduMode && (mode == 'add' || mode == 'edit')) {
-          final targetDate = '${ai['target_date'] ?? widget.selectedDateKey}';
-          final existing = widget.costNotes[targetDate] as Map?;
-          final dayData = existing != null
-              ? {
-                  'routines': (existing['routines'] as List? ?? [])
-                      .map((e) => Map<String, dynamic>.from(e as Map))
-                      .toList(),
-                  'expenses': (existing['expenses'] as List? ?? [])
-                      .map((e) => Map<String, dynamic>.from(e as Map))
-                      .toList(),
-                }
-              : {'routines': <Map<String, dynamic>>[], 'expenses': <Map<String, dynamic>>[]};
-
-          final newRoutines = (ai['routines'] as List? ?? [])
-              .map((e) => Map<String, dynamic>.from(e as Map))
+        if (!widget.isEduMode) {
+          final ops = (ai['operations'] as List? ?? [])
+              .map((e) => _deepMutable(e) as Map<String, dynamic>)
               .toList();
-          final newExpenses = (ai['expenses'] as List? ?? [])
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList();
-
-          if (mode == 'edit') {
-            dayData['routines'] = newRoutines;
-            dayData['expenses'] = newExpenses;
-          } else {
-            (dayData['routines'] as List).addAll(newRoutines);
-            (dayData['expenses'] as List).addAll(newExpenses);
+          if (ops.isNotEmpty) {
+            await widget.onCostOperations(ops);
           }
-          await widget.onCostUpdated(targetDate, dayData);
-        } else if (widget.isEduMode && mode == 'add_edu') {
-          final targetPath = (ai['target_path'] as List? ?? []).map((e) => '$e').toList();
-          final newItems = (ai['new_items'] as List? ?? []).map((e) => '$e').toList();
-          await widget.onEduUpdated(targetPath, newItems);
+        } else {
+          await widget.onEduAction(ai);
         }
 
         if (mounted) {
@@ -1539,7 +2091,7 @@ Respond ONLY with JSON:
     } on TimeoutException {
       if (mounted) {
         setState(() => widget.messages
-            .add({'role': 'ai', 'text': 'Timed out. Check internet.'}));
+            .add({'role': 'ai', 'text': 'Timed out (15s). Check internet.'}));
       }
     } catch (e) {
       if (mounted) {
@@ -1570,20 +2122,34 @@ Respond ONLY with JSON:
       padding: EdgeInsets.only(bottom: bottomInset),
       child: GlassSheet(
         child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.56,
+          height: MediaQuery.of(context).size.height * 0.58,
           child: Column(
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    widget.isEduMode ? 'Study AI Assistant' : 'Cost AI Assistant',
+                    widget.isEduMode ? 'Study AI' : 'Cost AI',
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
                       color: Color(0xFF80FFDB),
                     ),
                   ),
+                  if (widget.isEduMode)
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          _aiModeChip('bot', 'Bot'),
+                          _aiModeChip('intelligent', 'Intelligent'),
+                        ],
+                      ),
+                    ),
                   IconButton(
                     icon: const Icon(Icons.close, size: 20),
                     onPressed: () => Navigator.pop(context),
@@ -1603,7 +2169,7 @@ Respond ONLY with JSON:
                         margin: const EdgeInsets.symmetric(vertical: 4),
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.78,
+                          maxWidth: MediaQuery.of(context).size.width * 0.8,
                         ),
                         decoration: BoxDecoration(
                           color: isUser
@@ -1684,6 +2250,28 @@ Respond ONLY with JSON:
                 ],
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _aiModeChip(String id, String label) {
+    final active = _eduAiMode == id;
+    return GestureDetector(
+      onTap: () => setState(() => _eduAiMode = id),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF64DFDF).withValues(alpha: 0.25) : Colors.transparent,
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: active ? const Color(0xFF80FFDB) : Colors.white60,
           ),
         ),
       ),
