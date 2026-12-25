@@ -31,10 +31,8 @@ jobs:
           cp /tmp/src_backup/pubspec.yaml .
           cp -r /tmp/src_backup/lib/* lib/
 
-          # Add INTERNET and RECORD_AUDIO permissions
           sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
 
-          # Ensure minSdk is at least 23 for audio recording
           if [ -f android/app/build.gradle.kts ]; then
             sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' android/app/build.gradle.kts
           fi
