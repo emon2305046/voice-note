@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,12 +20,9 @@ class VoiceNotesApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF090D16),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF64DFDF),
-          secondary: Color(0xFF80FFDB),
-        ),
+      theme: ThemeData(
+        useMaterial3: true,
+        fontFamily: 'Roboto',
       ),
       home: const RootScreen(),
     );
@@ -42,6 +38,7 @@ class RootScreen extends StatefulWidget {
 
 class _RootScreenState extends State<RootScreen> {
   String? _apiKey;
+  String _provider = 'gemini'; // 'gemini', 'openai', 'claude'
   bool _loading = true;
 
   @override
@@ -54,7 +51,8 @@ class _RootScreenState extends State<RootScreen> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      _apiKey = prefs.getString('gemini_api_key');
+      _provider = prefs.getString('ai_provider') ?? 'gemini';
+      _apiKey = prefs.getString('active_api_key') ?? prefs.getString('gemini_api_key');
       _loading = false;
     });
   }
@@ -62,81 +60,137 @@ class _RootScreenState extends State<RootScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(body: GlassBackground(child: SizedBox.shrink()));
+      return const Scaffold(backgroundColor: Color(0xFFFFFDF5), body: SizedBox.shrink());
     }
     if (_apiKey == null || _apiKey!.trim().isEmpty) {
-      return ApiKeyScreen(onSaved: _loadKey);
+      return ApiSetupScreen(
+        initialProvider: _provider,
+        onSaved: _loadKey,
+      );
     }
-    return HomeScreen(apiKey: _apiKey!);
+    return HomeScreen(
+      apiKey: _apiKey!,
+      provider: _provider,
+      onApiChanged: _loadKey,
+    );
   }
 }
 
-// ==================== FIRST-RUN API KEY SCREEN ====================
+// ==================== FIRST-RUN API SETUP SCREEN ====================
 
-class ApiKeyScreen extends StatefulWidget {
+class ApiSetupScreen extends StatefulWidget {
+  final String initialProvider;
   final VoidCallback onSaved;
-  const ApiKeyScreen({super.key, required this.onSaved});
+  const ApiSetupScreen({super.key, required this.initialProvider, required this.onSaved});
 
   @override
-  State<ApiKeyScreen> createState() => _ApiKeyScreenState();
+  State<ApiSetupScreen> createState() => _ApiSetupScreenState();
 }
 
-class _ApiKeyScreenState extends State<ApiKeyScreen> {
+class _ApiSetupScreenState extends State<ApiSetupScreen> {
   final _controller = TextEditingController();
+  late String _selectedProvider;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedProvider = widget.initialProvider;
+  }
 
   Future<void> _save() async {
     final key = _controller.text.trim();
     if (key.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('gemini_api_key', key);
+    await prefs.setString('ai_provider', _selectedProvider);
+    await prefs.setString('active_api_key', key);
+    await prefs.setString('key_$_selectedProvider', key);
     widget.onSaved();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: GlassBackground(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: GlassCard(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.key_rounded, size: 40, color: Color(0xFF64DFDF)),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _controller,
-                    obscureText: true,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      hintText: 'Gemini API Key',
-                      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4)),
-                      filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.06),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none,
-                      ),
+      backgroundColor: const Color(0xFFFFFDF5),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: NeoBox(
+            color: Colors.white,
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.vpn_key_rounded, size: 38, color: Colors.black),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    _providerChip('gemini', 'Gemini'),
+                    const SizedBox(width: 8),
+                    _providerChip('openai', 'ChatGPT'),
+                    const SizedBox(width: 8),
+                    _providerChip('claude', 'Claude'),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _controller,
+                  obscureText: true,
+                  style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w600),
+                  decoration: InputDecoration(
+                    hintText: '${_selectedProvider.toUpperCase()} API Key',
+                    hintStyle: const TextStyle(color: Colors.black38),
+                    filled: true,
+                    fillColor: const Color(0xFFF3F0E6),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.black, width: 2),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.black, width: 2.5),
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton(
-                      onPressed: _save,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF64DFDF).withValues(alpha: 0.9),
-                        foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
-                      child: const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                const SizedBox(height: 18),
+                GestureDetector(
+                  onTap: _save,
+                  child: NeoBox(
+                    color: const Color(0xFFFFE66D),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: const Center(
+                      child: Text('Save & Start',
+                          style: TextStyle(
+                              color: Colors.black, fontWeight: FontWeight.w900, fontSize: 15)),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _providerChip(String id, String label) {
+    final active = _selectedProvider == id;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedProvider = id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFFA8F0C6) : const Color(0xFFF3F0E6),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.black, width: active ? 2.5 : 1.5),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: active ? FontWeight.w900 : FontWeight.w600,
+              color: Colors.black,
             ),
           ),
         ),
@@ -145,7 +199,7 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
   }
 }
 
-// ==================== DEEP JSON HELPERS ====================
+// ==================== DEEP JSON HELPER ====================
 
 dynamic _deepMutable(dynamic data) {
   if (data is Map) {
@@ -160,20 +214,28 @@ dynamic _deepMutable(dynamic data) {
 
 class HomeScreen extends StatefulWidget {
   final String apiKey;
-  const HomeScreen({super.key, required this.apiKey});
+  final String provider;
+  final VoidCallback onApiChanged;
+
+  const HomeScreen({
+    super.key,
+    required this.apiKey,
+    required this.provider,
+    required this.onApiChanged,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _mode = 0; // 0 = Cost Note, 1 = Educational Note
+  int _mode = 0; // 0 = Cost Note (Neo-Brutalism), 1 = Educational Note (Neumorphism)
 
   // Cost Note State
   DateTime _selectedDate = DateTime.now();
   Map<String, dynamic> _costNotes = {};
-  List<Map<String, dynamic>> _costTrash = [];
-  final List<Map<String, String>> _costChat = [];
+  List> _costTrash = [];
+  final List> _costChat = [];
 
   // Educational Note State
   Map<String, dynamic> _eduRoot = {
@@ -183,9 +245,9 @@ class _HomeScreenState extends State<HomeScreen> {
     'pinned': false,
     'children': <dynamic>[],
   };
-  List<Map<String, dynamic>> _eduPath = [];
-  List<Map<String, dynamic>> _eduTrash = [];
-  final List<Map<String, String>> _eduChat = [];
+  List> _eduPath = [];
+  List> _eduTrash = [];
+  final List> _eduChat = [];
 
   @override
   void initState() {
@@ -210,16 +272,16 @@ class _HomeScreenState extends State<HomeScreen> {
         _costNotes = _deepMutable(jsonDecode(rawCost)) as Map<String, dynamic>;
       }
       if (rawCostTrash != null) {
-        _costTrash = (_deepMutable(jsonDecode(rawCostTrash)) as List)
-            .cast<Map<String, dynamic>>();
+        _costTrash =
+            (_deepMutable(jsonDecode(rawCostTrash)) as List).cast>();
       }
       if (rawEdu != null) {
         _eduRoot = _deepMutable(jsonDecode(rawEdu)) as Map<String, dynamic>;
         _eduPath = [_eduRoot];
       }
       if (rawEduTrash != null) {
-        _eduTrash = (_deepMutable(jsonDecode(rawEduTrash)) as List)
-            .cast<Map<String, dynamic>>();
+        _eduTrash =
+            (_deepMutable(jsonDecode(rawEduTrash)) as List).cast>();
       }
     });
   }
@@ -258,7 +320,131 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== FULL DETAIL VIEW DIALOG ====================
+  // ==================== CHANGE API DIALOG (BOTTOM-LEFT) ====================
+
+  Future<void> _openChangeApiDialog() async {
+    final prefs = await SharedPreferences.getInstance();
+    String selectedProv = prefs.getString('ai_provider') ?? widget.provider;
+    final keyCtrl = TextEditingController(
+      text: prefs.getString('key_$selectedProv') ?? widget.apiKey,
+    );
+
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDState) => AlertDialog(
+          backgroundColor: const Color(0xFFFFFDF5),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Colors.black, width: 2.5),
+          ),
+          title: const Text('Change API',
+              style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 17)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  _dialogProvChip('gemini', 'Gemini', selectedProv, (v) {
+                    setDState(() {
+                      selectedProv = v;
+                      keyCtrl.text = prefs.getString('key_$v') ?? '';
+                    });
+                  }),
+                  const SizedBox(width: 6),
+                  _dialogProvChip('openai', 'ChatGPT', selectedProv, (v) {
+                    setDState(() {
+                      selectedProv = v;
+                      keyCtrl.text = prefs.getString('key_$v') ?? '';
+                    });
+                  }),
+                  const SizedBox(width: 6),
+                  _dialogProvChip('claude', 'Claude', selectedProv, (v) {
+                    setDState(() {
+                      selectedProv = v;
+                      keyCtrl.text = prefs.getString('key_$v') ?? '';
+                    });
+                  }),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: keyCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.black, fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: '${selectedProv.toUpperCase()} API Key',
+                  hintStyle: const TextStyle(color: Colors.black38),
+                  filled: true,
+                  fillColor: Colors.white,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: Colors.black, width: 2),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: Colors.black, width: 2.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFFE66D),
+                foregroundColor: Colors.black,
+                side: const BorderSide(color: Colors.black, width: 2),
+                elevation: 0,
+              ),
+              onPressed: () async {
+                final k = keyCtrl.text.trim();
+                if (k.isEmpty) return;
+                await prefs.setString('ai_provider', selectedProv);
+                await prefs.setString('active_api_key', k);
+                await prefs.setString('key_$selectedProv', k);
+                widget.onApiChanged();
+                if (ctx.mounted) Navigator.pop(ctx);
+                _showToast('Switched to ${selectedProv.toUpperCase()}');
+              },
+              child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dialogProvChip(
+      String id, String label, String current, ValueChanged<String> onPick) {
+    final active = id == current;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => onPick(id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFFA8F0C6) : Colors.white,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.black, width: active ? 2 : 1.2),
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 11.5,
+                  color: Colors.black,
+                  fontWeight: active ? FontWeight.w900 : FontWeight.w600)),
+        ),
+      ),
+    );
+  }
+
+  // ==================== FULL DETAIL DIALOG ====================
 
   void _showFullDetailDialog({
     required String title,
@@ -268,24 +454,45 @@ class _HomeScreenState extends State<HomeScreen> {
     VoidCallback? onEdit,
     VoidCallback? onDelete,
   }) {
+    final isNeo = _mode == 0;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141B2D),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        backgroundColor: isNeo ? const Color(0xFFFFFDF5) : const Color(0xFFE4E9F2),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(isNeo ? 14 : 22),
+          side: isNeo ? const BorderSide(color: Colors.black, width: 2.5) : BorderSide.none,
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (badge != null && badge.isNotEmpty) _buildCategoryBadge(badge),
+              if (badge != null && badge.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: isNeo ? const Color(0xFFFFE66D) : const Color(0xFF0D9488),
+                    borderRadius: BorderRadius.circular(8),
+                    border: isNeo ? Border.all(color: Colors.black, width: 1.5) : null,
+                  ),
+                  child: Text(
+                    badge,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: isNeo ? Colors.black : Colors.white,
+                    ),
+                  ),
+                ),
               if (subInfo != null && subInfo.isNotEmpty) ...[
                 Text(
                   subInfo,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF80FFDB),
-                    fontWeight: FontWeight.w600,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: isNeo ? Colors.black87 : const Color(0xFF0F766E),
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -293,7 +500,12 @@ class _HomeScreenState extends State<HomeScreen> {
               if (title.isNotEmpty)
                 Text(
                   title,
-                  style: const TextStyle(fontSize: 17, height: 1.45, color: Colors.white),
+                  style: TextStyle(
+                    fontSize: 17,
+                    height: 1.45,
+                    fontWeight: FontWeight.w600,
+                    color: isNeo ? Colors.black : const Color(0xFF1E293B),
+                  ),
                 ),
               if (imagePath != null && File(imagePath).existsSync()) ...[
                 const SizedBox(height: 12),
@@ -312,7 +524,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 Navigator.pop(ctx);
                 onDelete();
               },
-              child: const Text('Delete', style: TextStyle(color: Color(0xFFFF5E7E))),
+              child: const Text('Delete',
+                  style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w700)),
             ),
           if (onEdit != null)
             TextButton(
@@ -320,18 +533,22 @@ class _HomeScreenState extends State<HomeScreen> {
                 Navigator.pop(ctx);
                 onEdit();
               },
-              child: const Text('Edit', style: TextStyle(color: Color(0xFF64DFDF))),
+              child: Text('Edit',
+                  style: TextStyle(
+                      color: isNeo ? Colors.black : const Color(0xFF0D9488),
+                      fontWeight: FontWeight.w800)),
             ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close', style: TextStyle(color: Colors.white60)),
+            child: Text('Close',
+                style: TextStyle(color: isNeo ? Colors.black54 : Colors.blueGrey)),
           ),
         ],
       ),
     );
   }
 
-  // ==================== CALENDAR MODAL ====================
+  // ==================== CALENDAR MODAL (NEO-BRUTALISM) ====================
 
   void _openCalendarModal() {
     DateTime viewMonth = DateTime(_selectedDate.year, _selectedDate.month);
@@ -348,7 +565,17 @@ class _HomeScreenState extends State<HomeScreen> {
             'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
           ];
 
-          return GlassSheet(
+          return Container(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFFFDF5),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              border: Border(
+                top: BorderSide(color: Colors.black, width: 3),
+                left: BorderSide(color: Colors.black, width: 3),
+                right: BorderSide(color: Colors.black, width: 3),
+              ),
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -356,16 +583,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.chevron_left),
+                      icon: const Icon(Icons.chevron_left, color: Colors.black),
                       onPressed: () => setCalState(() =>
                           viewMonth = DateTime(viewMonth.year, viewMonth.month - 1)),
                     ),
                     Text(
                       '${monthNames[viewMonth.month - 1]} ${viewMonth.year}',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.w900, color: Colors.black),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.chevron_right),
+                      icon: const Icon(Icons.chevron_right, color: Colors.black),
                       onPressed: () => setCalState(() =>
                           viewMonth = DateTime(viewMonth.year, viewMonth.month + 1)),
                     ),
@@ -376,7 +604,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: ['S', 'M', 'T', 'W', 'T', 'F', 'S']
                       .map((d) => Text(d,
-                          style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.5))))
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w800, color: Colors.black54)))
                       .toList(),
                 ),
                 const SizedBox(height: 8),
@@ -407,38 +636,28 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Container(
                         decoration: BoxDecoration(
                           color: isSelected
-                              ? const Color(0xFF64DFDF)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(12),
+                              ? const Color(0xFFFFE66D)
+                              : (hasData ? const Color(0xFFA8F0C6) : Colors.white),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: Colors.black,
+                            width: isSelected ? 2.5 : 1.5,
+                          ),
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              '$day',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                color: isSelected ? Colors.black : Colors.white,
-                              ),
+                        child: Center(
+                          child: Text(
+                            '$day',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: isSelected ? FontWeight.w900 : FontWeight.w700,
+                              color: Colors.black,
                             ),
-                            if (hasData)
-                              Container(
-                                margin: const EdgeInsets.only(top: 2),
-                                width: 5,
-                                height: 5,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isSelected ? Colors.black : const Color(0xFF80FFDB),
-                                ),
-                              ),
-                          ],
+                          ),
                         ),
                       ),
                     );
                   },
                 ),
-                const SizedBox(height: 12),
               ],
             ),
           );
@@ -450,94 +669,106 @@ class _HomeScreenState extends State<HomeScreen> {
   // ==================== COST NOTE ACTIONS & TRASH ====================
 
   Future<void> _manualAddCost() async {
-    final titleCtrl = TextEditingController();
     final catCtrl = TextEditingController();
+    final titleCtrl = TextEditingController();
     final amtCtrl = TextEditingController();
+    final timeCtrl = TextEditingController(text: 'Not Mentioned');
     bool isExpense = true;
 
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDState) => AlertDialog(
-          backgroundColor: const Color(0xFF141B2D),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setDState(() => isExpense = true),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: isExpense
-                              ? const Color(0xFF64DFDF).withValues(alpha: 0.2)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(10),
+          backgroundColor: const Color(0xFFFFFDF5),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Colors.black, width: 2.5),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setDState(() => isExpense = true),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: isExpense ? const Color(0xFFFFE66D) : Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.black, width: 2),
+                          ),
+                          child: const Text('Expense',
+                              style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800)),
                         ),
-                        child: const Text('Expense', style: TextStyle(fontSize: 13)),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setDState(() => isExpense = false),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: !isExpense
-                              ? const Color(0xFF64DFDF).withValues(alpha: 0.2)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(10),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setDState(() => isExpense = false),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: !isExpense ? const Color(0xFFA8F0C6) : Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.black, width: 2),
+                          ),
+                          child: const Text('Routine',
+                              style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800)),
                         ),
-                        child: const Text('Routine', style: TextStyle(fontSize: 13)),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _dialogInput(catCtrl, 'Category'),
-              const SizedBox(height: 8),
-              _dialogInput(titleCtrl, isExpense ? 'Item' : 'Note'),
-              if (isExpense) ...[
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _neoInput(catCtrl, 'Category (e.g. Grill)'),
                 const SizedBox(height: 8),
-                _dialogInput(amtCtrl, 'Amount', isNumber: true),
+                _neoInput(titleCtrl, isExpense ? 'Detail (optional)' : 'Routine Note'),
+                if (isExpense) ...[
+                  const SizedBox(height: 8),
+                  _neoInput(amtCtrl, 'Amount', isNumber: true),
+                ],
+                const SizedBox(height: 8),
+                _neoInput(timeCtrl, 'Time (e.g. 12:00 PM / Not Mentioned)'),
               ],
-            ],
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+              child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF64DFDF),
+                backgroundColor: const Color(0xFFA8F0C6),
                 foregroundColor: Colors.black,
+                side: const BorderSide(color: Colors.black, width: 2),
+                elevation: 0,
               ),
               onPressed: () async {
-                if (titleCtrl.text.trim().isEmpty) return;
+                final cat = catCtrl.text.trim();
+                final det = titleCtrl.text.trim();
+                if (cat.isEmpty && det.isEmpty) return;
                 final key = _dateKey(_selectedDate);
                 final data = _getDayData(key);
-                final nowTime = TimeOfDay.now().format(context);
+                final t = timeCtrl.text.trim().isEmpty ? 'Not Mentioned' : timeCtrl.text.trim();
                 if (isExpense) {
                   (data['expenses'] as List).add({
-                    'time': nowTime,
-                    'category': catCtrl.text.trim().isEmpty ? 'খরচ' : catCtrl.text.trim(),
-                    'item': titleCtrl.text.trim(),
+                    'time': t,
+                    'category': cat.isEmpty ? det : cat,
+                    'item': det,
                     'amount': num.tryParse(amtCtrl.text.trim()) ?? 0,
                   });
                 } else {
                   (data['routines'] as List).add({
-                    'time': nowTime,
-                    'category': catCtrl.text.trim().isEmpty ? 'রুটিন' : catCtrl.text.trim(),
-                    'text': titleCtrl.text.trim(),
+                    'time': t,
+                    'category': cat.isEmpty ? 'Routine' : cat,
+                    'text': det.isEmpty ? cat : det,
                   });
                 }
                 _costNotes[key] = data;
@@ -545,7 +776,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 setState(() {});
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('Add'),
+              child: const Text('Add', style: TextStyle(fontWeight: FontWeight.w800)),
             ),
           ],
         ),
@@ -561,38 +792,70 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final catCtrl = TextEditingController(text: '${item['category'] ?? ''}');
     final titleCtrl =
-        TextEditingController(text: '${type == 'expenses' ? item['item'] : item['text']}');
-    final amtCtrl = TextEditingController(text: '${item['amount'] ?? ''}');
+        TextEditingController(text: '${type == 'expenses' ? (item['item'] ?? '') : (item['text'] ?? '')}');
+    final amtCtrl = TextEditingController(text: '${item['amount'] ?? 0}');
+    final timeCtrl = TextEditingController(text: '${item['time'] ?? 'Not Mentioned'}');
 
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141B2D),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _dialogInput(catCtrl, 'Category'),
-            const SizedBox(height: 8),
-            _dialogInput(titleCtrl, type == 'expenses' ? 'Item' : 'Note'),
-            if (type == 'expenses') ...[
+        backgroundColor: const Color(0xFFFFFDF5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Colors.black, width: 2.5),
+        ),
+        title: const Text('Edit Entry',
+            style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 16)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _neoInput(catCtrl, 'Category'),
               const SizedBox(height: 8),
-              _dialogInput(amtCtrl, 'Amount', isNumber: true),
+              _neoInput(titleCtrl, type == 'expenses' ? 'Detail (optional)' : 'Note'),
+              if (type == 'expenses') ...[
+                const SizedBox(height: 8),
+                _neoInput(amtCtrl, 'Amount', isNumber: true),
+              ],
+              const SizedBox(height: 8),
+              _neoInput(timeCtrl, 'Time'),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  onTap: () => timeCtrl.text = 'Not Mentioned',
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFE66D),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.black, width: 1.5),
+                    ),
+                    child: const Text('Set Not Mentioned',
+                        style: TextStyle(
+                            fontSize: 11, color: Colors.black, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ),
             ],
-          ],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF64DFDF),
+              backgroundColor: const Color(0xFFA8F0C6),
               foregroundColor: Colors.black,
+              side: const BorderSide(color: Colors.black, width: 2),
+              elevation: 0,
             ),
             onPressed: () async {
               item['category'] = catCtrl.text.trim();
+              item['time'] =
+                  timeCtrl.text.trim().isEmpty ? 'Not Mentioned' : timeCtrl.text.trim();
               if (type == 'expenses') {
                 item['item'] = titleCtrl.text.trim();
                 item['amount'] = num.tryParse(amtCtrl.text.trim()) ?? 0;
@@ -604,7 +867,7 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() {});
               if (ctx.mounted) Navigator.pop(ctx);
             },
-            child: const Text('Save'),
+            child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),
@@ -615,11 +878,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final key = _dateKey(_selectedDate);
     final data = _getDayData(key);
     final removed = (data[type] as List).removeAt(index) as Map<String, dynamic>;
-    _costTrash.insert(0, {
-      'date': key,
-      'type': type,
-      'item': removed,
-    });
+    _costTrash.insert(0, {'date': key, 'type': type, 'item': removed});
     _costNotes[key] = data;
     await _saveCostData();
     setState(() {});
@@ -631,112 +890,119 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setTrashState) => GlassSheet(
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.55,
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Recycle Bin',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF80FFDB),
-                      ),
-                    ),
-                    if (_costTrash.isNotEmpty)
-                      TextButton(
-                        onPressed: () async {
-                          _costTrash.clear();
-                          await _saveCostData();
-                          setTrashState(() {});
-                          setState(() {});
-                        },
-                        child: const Text('All Clear',
-                            style: TextStyle(color: Color(0xFFFF5E7E), fontSize: 13)),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: _costTrash.isEmpty
-                      ? Center(
-                          child: Icon(Icons.delete_outline_rounded,
-                              size: 44, color: Colors.white.withValues(alpha: 0.15)),
-                        )
-                      : ListView.builder(
-                          itemCount: _costTrash.length,
-                          itemBuilder: (_, idx) {
-                            final t = _costTrash[idx];
-                            final type = t['type'] as String;
-                            final item = t['item'] as Map<String, dynamic>;
-                            final title = type == 'expenses'
-                                ? '${item['item']} (৳${item['amount']})'
-                                : '${item['text']}';
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: GlassCard(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text('${t['date']} • ${item['category'] ?? ''}',
-                                              style: const TextStyle(
-                                                  fontSize: 10.5, color: Color(0xFF64DFDF))),
-                                          Text(title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontSize: 13.5)),
-                                        ],
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.restore_rounded,
-                                          size: 20, color: Color(0xFF80FFDB)),
-                                      onPressed: () async {
-                                        final dateKey = t['date'] as String;
-                                        final d = _getDayData(dateKey);
-                                        (d[type] as List).add(item);
-                                        _costNotes[dateKey] = d;
-                                        _costTrash.removeAt(idx);
-                                        await _saveCostData();
-                                        setTrashState(() {});
-                                        setState(() {});
-                                      },
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.delete_forever_rounded,
-                                          size: 20, color: Color(0xFFFF5E7E)),
-                                      onPressed: () async {
-                                        _costTrash.removeAt(idx);
-                                        await _saveCostData();
-                                        setTrashState(() {});
-                                        setState(() {});
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ],
+        builder: (ctx, setTrashState) => Container(
+          height: MediaQuery.of(context).size.height * 0.55,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+          decoration: const BoxDecoration(
+            color: Color(0xFFFFFDF5),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+            border: Border(
+              top: BorderSide(color: Colors.black, width: 3),
+              left: BorderSide(color: Colors.black, width: 3),
+              right: BorderSide(color: Colors.black, width: 3),
             ),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Cost Recycle Bin',
+                      style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w900, color: Colors.black)),
+                  if (_costTrash.isNotEmpty)
+                    TextButton(
+                      onPressed: () async {
+                        _costTrash.clear();
+                        await _saveCostData();
+                        setTrashState(() {});
+                        setState(() {});
+                      },
+                      child: const Text('All Clear',
+                          style: TextStyle(
+                              color: Color(0xFFE11D48), fontWeight: FontWeight.w800)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: _costTrash.isEmpty
+                    ? const Center(
+                        child: Icon(Icons.delete_outline_rounded, size: 44, color: Colors.black26))
+                    : ListView.builder(
+                        itemCount: _costTrash.length,
+                        itemBuilder: (_, idx) {
+                          final t = _costTrash[idx];
+                          final type = t['type'] as String;
+                          final item = t['item'] as Map<String, dynamic>;
+                          final label = type == 'expenses'
+                              ? '${item['category']} (৳${item['amount']})'
+                              : '${item['category']}: ${item['text']}';
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: NeoBox(
+                              color: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text('${t['date']} • ${item['time'] ?? ''}',
+                                            style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.black54)),
+                                        Text(label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.black)),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.restore_rounded,
+                                        size: 20, color: Color(0xFF059669)),
+                                    onPressed: () async {
+                                      final dateKey = t['date'] as String;
+                                      final d = _getDayData(dateKey);
+                                      (d[type] as List).add(item);
+                                      _costNotes[dateKey] = d;
+                                      _costTrash.removeAt(idx);
+                                      await _saveCostData();
+                                      setTrashState(() {});
+                                      setState(() {});
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_forever_rounded,
+                                        size: 20, color: Color(0xFFE11D48)),
+                                    onPressed: () async {
+                                      _costTrash.removeAt(idx);
+                                      await _saveCostData();
+                                      setTrashState(() {});
+                                      setState(() {});
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  // ==================== EDUCATIONAL NOTE ACTIONS & TRASH ====================
+  // ==================== EDUCATIONAL NOTE ACTIONS & TRASH (NEUMORPHISM) ====================
 
   Map<String, dynamic> get _currentEduNode => _eduPath.last;
 
@@ -745,18 +1011,18 @@ class _HomeScreenState extends State<HomeScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141B2D),
+        backgroundColor: const Color(0xFFE4E9F2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        content: _dialogInput(ctrl, type == 'folder' ? 'Folder Name' : 'Note Name'),
+        content: _neuInput(ctrl, type == 'folder' ? 'Folder Name' : 'Note Name'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.blueGrey)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF64DFDF),
-              foregroundColor: Colors.black,
+              backgroundColor: const Color(0xFF0D9488),
+              foregroundColor: Colors.white,
             ),
             onPressed: () async {
               final name = ctrl.text.trim();
@@ -836,13 +1102,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final pathNames = (entry['parentPathNames'] as List).map((e) => '$e').toList();
     final data = entry['data'] as Map<String, dynamic>;
 
-    // Walk from _eduRoot along pathNames
     Map<String, dynamic> cursor = _eduRoot;
     for (int i = 1; i < pathNames.length; i++) {
       final targetName = pathNames[i];
       if (cursor['type'] == 'folder') {
         final children = cursor['children'] as List;
-        final match = children.cast<Map<String, dynamic>?>().firstWhere(
+        final match = children.cast?>().firstWhere(
               (c) => c?['name'] == targetName,
               orElse: () => null,
             );
@@ -859,7 +1124,6 @@ class _HomeScreenState extends State<HomeScreen> {
     } else if (entry['kind'] == 'node' && cursor['type'] == 'folder') {
       (cursor['children'] as List).add(data);
     } else {
-      // Fallback to Home
       if (entry['kind'] == 'node') {
         (_eduRoot['children'] as List).add(data);
       } else {
@@ -883,103 +1147,104 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setTrashState) => GlassSheet(
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.55,
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Recycle Bin',
+        builder: (ctx, setTrashState) => Container(
+          height: MediaQuery.of(context).size.height * 0.55,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+          decoration: const BoxDecoration(
+            color: Color(0xFFE4E9F2),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Note Recycle Bin',
                       style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF80FFDB),
-                      ),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1E293B))),
+                  if (_eduTrash.isNotEmpty)
+                    TextButton(
+                      onPressed: () async {
+                        _eduTrash.clear();
+                        await _saveEduData();
+                        setTrashState(() {});
+                        setState(() {});
+                      },
+                      child: const Text('All Clear',
+                          style: TextStyle(
+                              color: Color(0xFFE11D48), fontWeight: FontWeight.w700)),
                     ),
-                    if (_eduTrash.isNotEmpty)
-                      TextButton(
-                        onPressed: () async {
-                          _eduTrash.clear();
-                          await _saveEduData();
-                          setTrashState(() {});
-                          setState(() {});
-                        },
-                        child: const Text('All Clear',
-                            style: TextStyle(color: Color(0xFFFF5E7E), fontSize: 13)),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: _eduTrash.isEmpty
-                      ? Center(
-                          child: Icon(Icons.delete_outline_rounded,
-                              size: 44, color: Colors.white.withValues(alpha: 0.15)),
-                        )
-                      : ListView.builder(
-                          itemCount: _eduTrash.length,
-                          itemBuilder: (_, idx) {
-                            final t = _eduTrash[idx];
-                            final kind = t['kind'] as String;
-                            final data = t['data'] as Map<String, dynamic>;
-                            final pathStr = (t['parentPathNames'] as List).join(' › ');
-                            final title = kind == 'node'
-                                ? '${data['name']}'
-                                : '${(data['text'] ?? '').toString().isNotEmpty ? data['text'] : 'Image'}';
+                ],
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: _eduTrash.isEmpty
+                    ? const Center(
+                        child: Icon(Icons.delete_outline_rounded, size: 44, color: Colors.black26))
+                    : ListView.builder(
+                        itemCount: _eduTrash.length,
+                        itemBuilder: (_, idx) {
+                          final t = _eduTrash[idx];
+                          final kind = t['kind'] as String;
+                          final data = t['data'] as Map<String, dynamic>;
+                          final pathStr = (t['parentPathNames'] as List).join(' › ');
+                          final title = kind == 'node'
+                              ? '${data['name']}'
+                              : '${(data['text'] ?? '').toString().isNotEmpty ? data['text'] : 'Image'}';
 
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: GlassCard(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(pathStr,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                  fontSize: 10.5, color: Color(0xFF64DFDF))),
-                                          Text(title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontSize: 13.5)),
-                                        ],
-                                      ),
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: NeuBox(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(pathStr,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 10.5,
+                                                color: Color(0xFF0D9488),
+                                                fontWeight: FontWeight.w600)),
+                                        Text(title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 13.5, color: Color(0xFF1E293B))),
+                                      ],
                                     ),
-                                    IconButton(
-                                      icon: const Icon(Icons.restore_rounded,
-                                          size: 20, color: Color(0xFF80FFDB)),
-                                      onPressed: () async {
-                                        await _restoreEduTrash(idx);
-                                        setTrashState(() {});
-                                      },
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.delete_forever_rounded,
-                                          size: 20, color: Color(0xFFFF5E7E)),
-                                      onPressed: () async {
-                                        _eduTrash.removeAt(idx);
-                                        await _saveEduData();
-                                        setTrashState(() {});
-                                        setState(() {});
-                                      },
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.restore_rounded,
+                                        size: 20, color: Color(0xFF0D9488)),
+                                    onPressed: () async {
+                                      await _restoreEduTrash(idx);
+                                      setTrashState(() {});
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_forever_rounded,
+                                        size: 20, color: Color(0xFFE11D48)),
+                                    onPressed: () async {
+                                      _eduTrash.removeAt(idx);
+                                      await _saveEduData();
+                                      setTrashState(() {});
+                                      setState(() {});
+                                    },
+                                  ),
+                                ],
                               ),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
         ),
       ),
@@ -991,38 +1256,34 @@ class _HomeScreenState extends State<HomeScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141B2D),
+        backgroundColor: const Color(0xFFE4E9F2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         content: TextField(
           controller: ctrl,
           maxLines: 4,
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(color: Color(0xFF1E293B)),
           decoration: InputDecoration(
             hintText: 'Write note...',
             filled: true,
-            fillColor: Colors.white.withValues(alpha: 0.06),
+            fillColor: Colors.white.withValues(alpha: 0.65),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
+                borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.blueGrey)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF64DFDF),
-              foregroundColor: Colors.black,
+              backgroundColor: const Color(0xFF0D9488),
+              foregroundColor: Colors.white,
             ),
             onPressed: () async {
               if (ctrl.text.trim().isEmpty) return;
-              (_currentEduNode['items'] as List).add({
-                'text': ctrl.text.trim(),
-                'imagePath': null,
-              });
+              (_currentEduNode['items'] as List)
+                  .add({'text': ctrl.text.trim(), 'imagePath': null});
               await _saveEduData();
               setState(() {});
               if (ctx.mounted) Navigator.pop(ctx);
@@ -1043,10 +1304,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final fileName = 'edu_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final savedFile = await File(picked.path).copy('${appDir.path}/$fileName');
 
-    (_currentEduNode['items'] as List).add({
-      'text': '',
-      'imagePath': savedFile.path,
-    });
+    (_currentEduNode['items'] as List).add({'text': '', 'imagePath': savedFile.path});
     await _saveEduData();
     setState(() {});
   }
@@ -1058,31 +1316,29 @@ class _HomeScreenState extends State<HomeScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141B2D),
+        backgroundColor: const Color(0xFFE4E9F2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         content: TextField(
           controller: ctrl,
           maxLines: 4,
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(color: Color(0xFF1E293B)),
           decoration: InputDecoration(
             hintText: 'Edit Note',
             filled: true,
-            fillColor: Colors.white.withValues(alpha: 0.06),
+            fillColor: Colors.white.withValues(alpha: 0.65),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
+                borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.blueGrey)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF64DFDF),
-              foregroundColor: Colors.black,
+              backgroundColor: const Color(0xFF0D9488),
+              foregroundColor: Colors.white,
             ),
             onPressed: () async {
               item['text'] = ctrl.text.trim();
@@ -1100,7 +1356,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // ==================== TREE HELPERS FOR MOVE / COPY / ADD ====================
 
   Map<String, dynamic>? _findNodeByNameRecursive(
-      Map<String, dynamic> current, String name, List<Map<String, dynamic>> outParent) {
+      Map<String, dynamic> current, String name, List> outParent) {
     if (current['type'] != 'folder') return null;
     final children = current['children'] as List;
     for (final c in children) {
@@ -1117,9 +1373,9 @@ class _HomeScreenState extends State<HomeScreen> {
     return null;
   }
 
-  List<Map<String, dynamic>> _navigateOrCreateFolderPath(List<String> folderNames) {
+  List> _navigateOrCreateFolderPath(List<String> folderNames) {
     Map<String, dynamic> cursor = _eduRoot;
-    List<Map<String, dynamic>> path = [_eduRoot];
+    List> path = [_eduRoot];
 
     for (final seg in folderNames) {
       final name = seg.trim();
@@ -1150,7 +1406,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return path;
   }
 
-  // ==================== AI VOICE CHAT SHEET ====================
+  // ==================== AI CHAT SHEET TRIGGER ====================
 
   void _openChatSheet() {
     showModalBottomSheet(
@@ -1159,13 +1415,14 @@ class _HomeScreenState extends State<HomeScreen> {
       isScrollControlled: true,
       builder: (ctx) => _AIChatSheet(
         apiKey: widget.apiKey,
+        provider: widget.provider,
         isEduMode: _mode == 1,
         messages: _mode == 0 ? _costChat : _eduChat,
         selectedDateKey: _dateKey(_selectedDate),
         costNotes: _costNotes,
         eduRoot: _eduRoot,
         eduPath: _eduPath,
-        onCostOperations: (List<Map<String, dynamic>> ops) async {
+        onCostOperations: (List> ops) async {
           DateTime? lastDate;
           for (final op in ops) {
             final targetDate = '${op['date'] ?? _dateKey(_selectedDate)}';
@@ -1204,7 +1461,7 @@ class _HomeScreenState extends State<HomeScreen> {
             final newItems = (ai['new_items'] as List? ?? []).map((e) => '$e').toList();
 
             Map<String, dynamic> cursor = _eduRoot;
-            List<Map<String, dynamic>> newPath = [_eduRoot];
+            List> newPath = [_eduRoot];
 
             final cleanSegs = targetPath
                 .where((s) => s.trim().isNotEmpty && s.trim().toLowerCase() != 'home')
@@ -1282,7 +1539,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 (ai['destination_path'] as List? ?? []).map((e) => '$e').toList();
 
             if (sourceName.isNotEmpty) {
-              final parentRef = <Map<String, dynamic>>[];
+              final parentRef = >[];
               final targetNode = _findNodeByNameRecursive(_eduRoot, sourceName, parentRef);
               if (targetNode != null && parentRef.isNotEmpty) {
                 final destPath = _navigateOrCreateFolderPath(destPathNames);
@@ -1292,8 +1549,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     (parentRef.first['children'] as List).remove(targetNode);
                     (destFolder['children'] as List).add(targetNode);
                   } else {
-                    final cloned = _deepMutable(jsonDecode(jsonEncode(targetNode)))
-                        as Map<String, dynamic>;
+                    final cloned =
+                        _deepMutable(jsonDecode(jsonEncode(targetNode))) as Map<String, dynamic>;
                     cloned['id'] = '${DateTime.now().millisecondsSinceEpoch}_copy';
                     (destFolder['children'] as List).add(cloned);
                   }
@@ -1308,128 +1565,175 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _dialogInput(TextEditingController ctrl, String hint, {bool isNumber = false}) {
+  Widget _neoInput(TextEditingController ctrl, String hint, {bool isNumber = false}) {
     return TextField(
       controller: ctrl,
       keyboardType: isNumber ? TextInputType.number : TextInputType.text,
-      style: const TextStyle(color: Colors.white),
+      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w600, fontSize: 14),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4)),
+        hintStyle: const TextStyle(color: Colors.black38),
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.06),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
+        fillColor: Colors.white,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Colors.black, width: 2),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Colors.black, width: 2.5),
         ),
       ),
     );
   }
 
-  Widget _buildCategoryBadge(String? category) {
-    if (category == null || category.trim().isEmpty) return const SizedBox.shrink();
-    return Container(
-      margin: const EdgeInsets.only(right: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: const Color(0xFF64DFDF).withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Text(
-        category,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w500,
-          color: const Color(0xFF64DFDF).withValues(alpha: 0.95),
-        ),
+  Widget _neuInput(TextEditingController ctrl, String hint) {
+    return TextField(
+      controller: ctrl,
+      style: const TextStyle(color: Color(0xFF1E293B), fontSize: 14),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(color: Colors.blueGrey),
+        filled: true,
+        fillColor: Colors.white.withValues(alpha: 0.7),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isCost = _mode == 0;
     return Scaffold(
-      body: GlassBackground(
-        child: SafeArea(
-          child: Stack(
-            children: [
-              Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: GlassCard(
-                      padding: const EdgeInsets.all(4),
-                      borderRadius: 24,
-                      child: Row(
-                        children: [
-                          _modeTab(0, 'Cost Note'),
-                          _modeTab(1, 'Educational Note'),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: _mode == 0 ? _buildCostView() : _buildEduView(),
-                  ),
-                ],
-              ),
-              Positioned(
-                bottom: 18,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: GestureDetector(
-                    onTap: _openChatSheet,
-                    child: Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF64DFDF), Color(0xFF80FFDB)],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF64DFDF).withValues(alpha: 0.45),
-                            blurRadius: 24,
-                            spreadRadius: 2,
+      backgroundColor: isCost ? const Color(0xFFFFFDF5) : const Color(0xFFE4E9F2),
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                // Top Switcher
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: isCost
+                      ? NeoBox(
+                          color: Colors.white,
+                          padding: const EdgeInsets.all(4),
+                          child: Row(
+                            children: [
+                              _neoTab(0, 'Cost Note'),
+                              _neoTab(1, 'Educational Note'),
+                            ],
                           ),
-                        ],
-                      ),
-                      child: const Icon(Icons.mic_rounded, color: Colors.black, size: 32),
-                    ),
-                  ),
+                        )
+                      : NeuBox(
+                          padding: const EdgeInsets.all(5),
+                          borderRadius: 22,
+                          child: Row(
+                            children: [
+                              _neuTab(0, 'Cost Note'),
+                              _neuTab(1, 'Educational Note'),
+                            ],
+                          ),
+                        ),
                 ),
+                Expanded(
+                  child: isCost ? _buildCostView() : _buildEduView(),
+                ),
+              ],
+            ),
+
+            // Bottom-Left "Change API" Button
+            Positioned(
+              bottom: 20,
+              left: 16,
+              child: GestureDetector(
+                onTap: _openChangeApiDialog,
+                child: isCost
+                    ? NeoBox(
+                        color: const Color(0xFFFFE66D),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.vpn_key_rounded, size: 16, color: Colors.black),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Change API (${widget.provider.toUpperCase()})',
+                              style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.black),
+                            ),
+                          ],
+                        ),
+                      )
+                    : NeuBox(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        borderRadius: 18,
+                        child: Row(
+                          children: [
+                            const Icon(Icons.vpn_key_rounded,
+                                size: 16, color: Color(0xFF0D9488)),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Change API (${widget.provider.toUpperCase()})',
+                              style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1E293B)),
+                            ),
+                          ],
+                        ),
+                      ),
               ),
-            ],
-          ),
+            ),
+
+            // Bottom-Right/Center Floating Mic Button
+            Positioned(
+              bottom: 16,
+              right: 20,
+              child: GestureDetector(
+                onTap: _openChatSheet,
+                child: isCost
+                    ? NeoBox(
+                        color: const Color(0xFF64DFDF),
+                        borderRadius: 34,
+                        padding: const EdgeInsets.all(16),
+                        child: const Icon(Icons.mic_rounded, color: Colors.black, size: 30),
+                      )
+                    : NeuBox(
+                        borderRadius: 34,
+                        padding: const EdgeInsets.all(16),
+                        child: const Icon(Icons.mic_rounded,
+                            color: Color(0xFF0D9488), size: 30),
+                      ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _modeTab(int idx, String label) {
+  Widget _neoTab(int idx, String label) {
     final active = _mode == idx;
     return Expanded(
       child: GestureDetector(
         onTap: () => setState(() => _mode = idx),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+        child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? const Color(0xFF64DFDF).withValues(alpha: 0.2) : Colors.transparent,
-            borderRadius: BorderRadius.circular(20),
-            border: active
-                ? Border.all(color: const Color(0xFF64DFDF).withValues(alpha: 0.35))
-                : null,
+            color: active ? const Color(0xFFFFE66D) : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            border: active ? Border.all(color: Colors.black, width: 2) : null,
           ),
           child: Text(
             label,
             style: TextStyle(
               fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: active ? const Color(0xFF80FFDB) : Colors.white60,
+              fontWeight: active ? FontWeight.w900 : FontWeight.w600,
+              color: Colors.black,
             ),
           ),
         ),
@@ -1437,7 +1741,32 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== COMPACT COST VIEW ====================
+  Widget _neuTab(int idx, String label) {
+    final active = _mode == idx;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _mode = idx),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFF0D9488) : Colors.transparent,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w700,
+              color: active ? Colors.white : const Color(0xFF475569),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ==================== NEO-BRUTALISM COST VIEW ====================
 
   Widget _buildCostView() {
     final key = _dateKey(_selectedDate);
@@ -1462,57 +1791,49 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   GestureDetector(
                     onTap: _openCalendarModal,
-                    child: GlassCard(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      borderRadius: 20,
+                    child: NeoBox(
+                      color: const Color(0xFFA8F0C6),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                       child: Row(
                         children: [
-                          const Icon(Icons.calendar_month_rounded,
-                              size: 17, color: Color(0xFF64DFDF)),
+                          const Icon(Icons.calendar_month_rounded, size: 17, color: Colors.black),
                           const SizedBox(width: 6),
                           Text(key,
-                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w800, color: Colors.black)),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  GlassCard(
-                    padding: EdgeInsets.zero,
-                    borderRadius: 20,
-                    child: IconButton(
-                      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
-                      icon: const Icon(Icons.add, size: 19),
-                      onPressed: _manualAddCost,
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: _manualAddCost,
+                    child: NeoBox(
+                      color: Colors.white,
+                      padding: const EdgeInsets.all(8),
+                      child: const Icon(Icons.add, size: 18, color: Colors.black),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  GlassCard(
-                    padding: EdgeInsets.zero,
-                    borderRadius: 20,
-                    child: IconButton(
-                      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
-                      icon: Icon(
-                        Icons.delete_outline_rounded,
-                        size: 19,
-                        color: _costTrash.isNotEmpty ? const Color(0xFFFF8FA3) : Colors.white60,
-                      ),
-                      onPressed: _openCostRecycleBin,
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: _openCostRecycleBin,
+                    child: NeoBox(
+                      color: _costTrash.isNotEmpty ? const Color(0xFFFF9F9F) : Colors.white,
+                      padding: const EdgeInsets.all(8),
+                      child:
+                          const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.black),
                     ),
                   ),
                 ],
               ),
               if (totalExpense > 0)
-                GlassCard(
+                NeoBox(
+                  color: const Color(0xFFFFE66D),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  borderRadius: 20,
                   child: Text(
                     '৳ $totalExpense',
                     style: const TextStyle(
-                      color: Color(0xFF80FFDB),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13.5,
-                    ),
+                        color: Colors.black, fontWeight: FontWeight.w900, fontSize: 13.5),
                   ),
                 ),
             ],
@@ -1520,56 +1841,69 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         Expanded(
           child: (routines.isEmpty && expenses.isEmpty)
-              ? Center(
-                  child: Icon(
-                    Icons.graphic_eq_rounded,
-                    size: 48,
-                    color: Colors.white.withValues(alpha: 0.14),
-                  ),
+              ? const Center(
+                  child: Icon(Icons.receipt_long_rounded, size: 48, color: Colors.black12),
                 )
               : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 95),
                   children: [
                     ...routines.asMap().entries.map((entry) {
                       final i = entry.key;
                       final item = entry.value as Map<String, dynamic>;
                       final text = '${item['text'] ?? ''}';
-                      final cat = item['category']?.toString();
-                      final time = '${item['time'] ?? ''}';
+                      final cat = '${item['category'] ?? 'Routine'}';
+                      final time = '${item['time'] ?? 'Not Mentioned'}';
                       return Padding(
-                        padding: const EdgeInsets.only(bottom: 7),
+                        padding: const EdgeInsets.only(bottom: 10),
                         child: GestureDetector(
                           onTap: () => _showFullDetailDialog(
-                            title: text,
+                            title: text.isEmpty ? cat : text,
                             badge: cat,
                             subInfo: time,
                             onEdit: () => _editCostItem('routines', i),
                             onDelete: () => _moveCostToTrash('routines', i),
                           ),
-                          child: GlassCard(
+                          child: NeoBox(
+                            color: Colors.white,
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                            borderRadius: 14,
                             child: Row(
                               children: [
-                                Text(time,
-                                    style:
-                                        const TextStyle(fontSize: 11, color: Color(0xFF64DFDF))),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFA8F0C6),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: Colors.black, width: 1.5),
+                                  ),
+                                  child: Text(cat,
+                                      style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.black)),
+                                ),
                                 const SizedBox(width: 8),
-                                _buildCategoryBadge(cat),
                                 Expanded(
                                   child: Text(
-                                    text,
+                                    text.isNotEmpty ? text : time,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13.5),
+                                    style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.black),
                                   ),
                                 ),
+                                const SizedBox(width: 6),
+                                Text(time,
+                                    style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.black54)),
                                 GestureDetector(
                                   onTap: () => _moveCostToTrash('routines', i),
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(left: 8),
-                                    child: Icon(Icons.close,
-                                        size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                                  child: const Padding(
+                                    padding: EdgeInsets.only(left: 8),
+                                    child: Icon(Icons.close, size: 17, color: Colors.black),
                                   ),
                                 ),
                               ],
@@ -1581,50 +1915,71 @@ class _HomeScreenState extends State<HomeScreen> {
                     ...expenses.asMap().entries.map((entry) {
                       final i = entry.key;
                       final item = entry.value as Map<String, dynamic>;
-                      final title = '${item['item'] ?? ''}';
-                      final cat = item['category']?.toString();
-                      final time = '${item['time'] ?? ''}';
-                      final amt = '${item['amount'] ?? 0}';
+                      final detail = '${item['item'] ?? ''}';
+                      final cat = '${item['category'] ?? 'Expense'}';
+                      final time = '${item['time'] ?? 'Not Mentioned'}';
+                      final amt = item['amount'] ?? 0;
                       return Padding(
-                        padding: const EdgeInsets.only(bottom: 7),
+                        padding: const EdgeInsets.only(bottom: 10),
                         child: GestureDetector(
                           onTap: () => _showFullDetailDialog(
-                            title: title,
+                            title: detail.isEmpty ? cat : detail,
                             badge: cat,
                             subInfo: '$time • ৳$amt',
                             onEdit: () => _editCostItem('expenses', i),
                             onDelete: () => _moveCostToTrash('expenses', i),
                           ),
-                          child: GlassCard(
+                          child: NeoBox(
+                            color: Colors.white,
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                            borderRadius: 14,
                             child: Row(
                               children: [
-                                Text(time,
-                                    style: TextStyle(
-                                        fontSize: 11, color: Colors.white.withValues(alpha: 0.5))),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFE66D),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: Colors.black, width: 1.5),
+                                  ),
+                                  child: Text(cat,
+                                      style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Colors.black)),
+                                ),
                                 const SizedBox(width: 8),
-                                _buildCategoryBadge(cat),
                                 Expanded(
                                   child: Text(
-                                    title,
+                                    detail.isNotEmpty ? '$detail • $time' : time,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13.5),
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.black54),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                Text('৳$amt',
-                                    style: const TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF80FFDB))),
+                                if (amt is num ? amt > 0 : (num.tryParse('$amt') ?? 0) > 0)
+                                  Container(
+                                    padding:
+                                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF64DFDF),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: Colors.black, width: 1.5),
+                                    ),
+                                    child: Text('৳$amt',
+                                        style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: Colors.black)),
+                                  ),
                                 GestureDetector(
                                   onTap: () => _moveCostToTrash('expenses', i),
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(left: 8),
-                                    child: Icon(Icons.close,
-                                        size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                                  child: const Padding(
+                                    padding: EdgeInsets.only(left: 8),
+                                    child: Icon(Icons.close, size: 17, color: Colors.black),
                                   ),
                                 ),
                               ],
@@ -1640,7 +1995,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== COMPACT EDUCATIONAL VIEW ====================
+  // ==================== NEUMORPHISM EDUCATIONAL VIEW ====================
 
   Widget _buildEduView() {
     final current = _currentEduNode;
@@ -1668,16 +2023,16 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: Text(
                               '${node['name']}',
                               style: const TextStyle(
-                                fontSize: 13,
-                                color: Color(0xFF64DFDF),
-                                fontWeight: FontWeight.w600,
+                                fontSize: 13.5,
+                                color: Color(0xFF0D9488),
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
                           ),
                           if (idx < _eduPath.length - 1)
                             const Padding(
                               padding: EdgeInsets.symmetric(horizontal: 4),
-                              child: Icon(Icons.chevron_right, size: 16, color: Colors.white54),
+                              child: Icon(Icons.chevron_right, size: 16, color: Colors.blueGrey),
                             ),
                         ],
                       );
@@ -1687,24 +2042,26 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(width: 8),
               if (isFolder) ...[
-                _chipBtn('+ Folder', () => _createEduNode('folder')),
-                const SizedBox(width: 5),
-                _chipBtn('+ Note', () => _createEduNode('note')),
+                _neuChip('+ Folder', () => _createEduNode('folder')),
+                const SizedBox(width: 8),
+                _neuChip('+ Note', () => _createEduNode('note')),
               ] else ...[
-                _chipBtn('+ Text', _addEduText),
-                const SizedBox(width: 5),
-                _chipBtn('+ Image', _pickEduImage),
+                _neuChip('+ Text', _addEduText),
+                const SizedBox(width: 8),
+                _neuChip('+ Image', _pickEduImage),
               ],
-              const SizedBox(width: 5),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: _openEduRecycleBin,
-                child: GlassCard(
-                  padding: const EdgeInsets.all(7),
-                  borderRadius: 14,
+                child: NeuBox(
+                  padding: const EdgeInsets.all(8),
+                  borderRadius: 12,
                   child: Icon(
                     Icons.delete_outline_rounded,
-                    size: 16,
-                    color: _eduTrash.isNotEmpty ? const Color(0xFFFF8FA3) : Colors.white70,
+                    size: 17,
+                    color: _eduTrash.isNotEmpty
+                        ? const Color(0xFFE11D48)
+                        : const Color(0xFF475569),
                   ),
                 ),
               ),
@@ -1718,13 +2075,15 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _chipBtn(String label, VoidCallback onTap) {
+  Widget _neuChip(String label, VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
-      child: GlassCard(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-        borderRadius: 14,
-        child: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500)),
+      child: NeuBox(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        borderRadius: 12,
+        child: Text(label,
+            style: const TextStyle(
+                fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1E293B))),
       ),
     );
   }
@@ -1732,36 +2091,34 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildEduFolderList() {
     final children = (_currentEduNode['children'] as List? ?? []);
     if (children.isEmpty) {
-      return Center(
-        child: Icon(Icons.folder_open_rounded,
-            size: 48, color: Colors.white.withValues(alpha: 0.14)),
+      return const Center(
+        child: Icon(Icons.folder_open_rounded, size: 48, color: Colors.black12),
       );
     }
 
-    // Sort pinned items to the top
     final pinned = children.where((c) => (c as Map)['pinned'] == true).toList();
     final unpinned = children.where((c) => (c as Map)['pinned'] != true).toList();
     final sorted = [...pinned, ...unpinned];
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 95),
       itemCount: sorted.length,
       itemBuilder: (_, idx) {
         final node = sorted[idx] as Map<String, dynamic>;
         final isFolder = node['type'] == 'folder';
         final isPinned = node['pinned'] == true;
         return Padding(
-          padding: const EdgeInsets.only(bottom: 7),
+          padding: const EdgeInsets.only(bottom: 12),
           child: GestureDetector(
             onTap: () => setState(() => _eduPath.add(node)),
-            child: GlassCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: NeuBox(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
               borderRadius: 14,
               child: Row(
                 children: [
                   Icon(
                     isFolder ? Icons.folder_rounded : Icons.description_rounded,
-                    color: isFolder ? const Color(0xFF64DFDF) : const Color(0xFF80FFDB),
+                    color: isFolder ? const Color(0xFF0D9488) : const Color(0xFF3B82F6),
                     size: 20,
                   ),
                   const SizedBox(width: 10),
@@ -1770,7 +2127,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       '${node['name']}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14),
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF1E293B)),
                     ),
                   ),
                   GestureDetector(
@@ -1780,18 +2138,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Icon(
                         isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
                         size: 17,
-                        color: isPinned
-                            ? const Color(0xFF80FFDB)
-                            : Colors.white.withValues(alpha: 0.35),
+                        color: isPinned ? const Color(0xFF0D9488) : Colors.blueGrey,
                       ),
                     ),
                   ),
                   GestureDetector(
                     onTap: () => _moveEduNodeToTrash(node),
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: Icon(Icons.close,
-                          size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                    child: const Padding(
+                      padding: EdgeInsets.only(left: 4),
+                      child: Icon(Icons.close, size: 17, color: Colors.blueGrey),
                     ),
                   ),
                 ],
@@ -1806,13 +2161,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildEduNoteItems() {
     final items = (_currentEduNode['items'] as List? ?? []);
     if (items.isEmpty) {
-      return Center(
-        child: Icon(Icons.edit_note_rounded,
-            size: 48, color: Colors.white.withValues(alpha: 0.14)),
+      return const Center(
+        child: Icon(Icons.edit_note_rounded, size: 48, color: Colors.black12),
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 95),
       itemCount: items.length,
       itemBuilder: (_, idx) {
         final item = items[idx] as Map<String, dynamic>;
@@ -1820,7 +2174,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final txt = '${item['text'] ?? ''}';
         final hasImg = imgPath != null && File(imgPath).existsSync();
         return Padding(
-          padding: const EdgeInsets.only(bottom: 7),
+          padding: const EdgeInsets.only(bottom: 12),
           child: GestureDetector(
             onTap: () => _showFullDetailDialog(
               title: txt.isEmpty ? 'Image Note' : txt,
@@ -1828,30 +2182,32 @@ class _HomeScreenState extends State<HomeScreen> {
               onEdit: txt.isNotEmpty ? () => _editEduItem(idx) : null,
               onDelete: () => _moveEduItemToTrash(idx),
             ),
-            child: GlassCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: NeuBox(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
               borderRadius: 14,
               child: Row(
                 children: [
                   if (hasImg)
                     const Padding(
                       padding: EdgeInsets.only(right: 8),
-                      child: Icon(Icons.image_rounded, size: 18, color: Color(0xFF64DFDF)),
+                      child: Icon(Icons.image_rounded, size: 18, color: Color(0xFF0D9488)),
                     ),
                   Expanded(
                     child: Text(
                       txt.isNotEmpty ? txt : 'Image Attachment',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13.5),
+                      style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1E293B)),
                     ),
                   ),
                   GestureDetector(
                     onTap: () => _moveEduItemToTrash(idx),
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Icon(Icons.close,
-                          size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                    child: const Padding(
+                      padding: EdgeInsets.only(left: 8),
+                      child: Icon(Icons.close, size: 17, color: Colors.blueGrey),
                     ),
                   ),
                 ],
@@ -1864,21 +2220,23 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-// ==================== AI CHAT BOTTOM SHEET ====================
+// ==================== MULTI-PROVIDER FAST AI CHAT SHEET ====================
 
 class _AIChatSheet extends StatefulWidget {
   final String apiKey;
+  final String provider;
   final bool isEduMode;
-  final List<Map<String, String>> messages;
+  final List> messages;
   final String selectedDateKey;
   final Map<String, dynamic> costNotes;
   final Map<String, dynamic> eduRoot;
-  final List<Map<String, dynamic>> eduPath;
-  final Future<void> Function(List<Map<String, dynamic>> ops) onCostOperations;
+  final List> eduPath;
+  final Future<void> Function(List> ops) onCostOperations;
   final Future<void> Function(Map<String, dynamic> ai) onEduAction;
 
   const _AIChatSheet({
     required this.apiKey,
+    required this.provider,
     required this.isEduMode,
     required this.messages,
     required this.selectedDateKey,
@@ -1894,16 +2252,18 @@ class _AIChatSheet extends StatefulWidget {
 }
 
 class _AIChatSheetState extends State<_AIChatSheet> {
-  final _recorder = AudioRecorder();
+  final _stt = SpeechToText();
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
-  bool _isRecording = false;
+
+  bool _isListening = false;
   bool _isProcessing = false;
   String _eduAiMode = 'bot'; // 'bot' or 'intelligent'
+  String _sttLocale = 'bn_BD'; // Toggle between bn_BD and en_US
 
   @override
   void dispose() {
-    _recorder.dispose();
+    _stt.stop();
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -1911,24 +2271,40 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
   Future<void> _toggleMic() async {
     if (_isProcessing) return;
-    if (_isRecording) {
-      final path = await _recorder.stop();
-      setState(() => _isRecording = false);
-      if (path != null) {
-        final file = File(path);
-        if (await file.exists()) {
-          final bytes = await file.readAsBytes();
-          if (bytes.isNotEmpty) {
-            await _callAI(audioBase64: base64Encode(bytes));
-          }
-        }
+    if (_isListening) {
+      await _stt.stop();
+      setState(() => _isListening = false);
+      if (_inputCtrl.text.trim().isNotEmpty) {
+        await _sendText();
       }
     } else {
-      if (await _recorder.hasPermission()) {
-        final dir = await getTemporaryDirectory();
-        final path = '${dir.path}/chat_${DateTime.now().millisecondsSinceEpoch}.m4a';
-        await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
-        setState(() => _isRecording = true);
+      final ok = await _stt.initialize(
+        onStatus: (s) {
+          if (s == 'done' || s == 'notListening') {
+            if (mounted && _isListening) {
+              setState(() => _isListening = false);
+            }
+          }
+        },
+        onError: (_) {
+          if (mounted) setState(() => _isListening = false);
+        },
+      );
+      if (ok) {
+        setState(() => _isListening = true);
+        await _stt.listen(
+          localeId: _sttLocale,
+          onResult: (res) {
+            if (mounted) {
+              setState(() => _inputCtrl.text = res.recognizedWords);
+            }
+          },
+        );
+      } else {
+        if (mounted) {
+          setState(() => widget.messages
+              .add({'role': 'ai', 'text': 'Speech recognition unavailable. Please type.'}));
+        }
       }
     }
   }
@@ -1937,7 +2313,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     final txt = _inputCtrl.text.trim();
     if (txt.isEmpty || _isProcessing) return;
     _inputCtrl.clear();
-    await _callAI(textInput: txt);
+    await _callAI(txt);
   }
 
   Map<String, dynamic> _sanitizeEduForPrompt(Map<String, dynamic> node) {
@@ -1961,9 +2337,143 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     }
   }
 
-  Future<void> _callAI({String? audioBase64, String? textInput}) async {
+  Future<String> _callProviderAPI(String systemPrompt, String userText, bool isIntelligent) async {
+    const timeout = Duration(seconds: 10);
+
+    if (widget.provider == 'gemini') {
+      // Gemini 3.5 Flash-Lite: minimal thinking for Bot/Cost (~1-2s), low for Intelligent (~2-4s)
+      final thinkingLevel = isIntelligent ? 'low' : 'minimal';
+      final url = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${widget.apiKey}',
+      );
+      final res = await http
+          .post(
+            url,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'contents': [
+                {
+                  'parts': [
+                    {'text': '$systemPrompt\n\nUser: $userText'}
+                  ]
+                }
+              ],
+              'generationConfig': {
+                'responseMimeType': 'application/json',
+                'thinkingConfig': {'thinkingLevel': thinkingLevel},
+              },
+            }),
+          )
+          .timeout(timeout);
+
+      if (res.statusCode != 200) {
+        final err = _extractErrMsg(res.body);
+        throw Exception('Gemini (${res.statusCode}): $err');
+      }
+      final decoded = jsonDecode(res.body);
+      final parts = decoded['candidates'][0]['content']['parts'] as List;
+      final textPart = parts.firstWhere(
+        (p) => p is Map && p['thought'] != true && p['text'] != null,
+        orElse: () => parts.last,
+      );
+      return '${textPart['text'] ?? ''}';
+    } else if (widget.provider == 'openai') {
+      // ChatGPT (OpenAI): gpt-6-luna with reasoning_effort none/low (fallback gpt-4.1-mini)
+      Future<http.Response> sendOpenAI(String modelName, bool useReasoning) {
+        final body = <String, dynamic>{
+          'model': modelName,
+          'response_format': {'type': 'json_object'},
+          'messages': [
+            {'role': 'system', 'content': systemPrompt},
+            {'role': 'user', 'content': userText},
+          ],
+        };
+        if (useReasoning) {
+          body['reasoning_effort'] = isIntelligent ? 'low' : 'none';
+        }
+        return http
+            .post(
+              Uri.parse('https://api.openai.com/v1/chat/completions'),
+              headers: {
+                'Authorization': 'Bearer ${widget.apiKey}',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode(body),
+            )
+            .timeout(timeout);
+      }
+
+      var res = await sendOpenAI('gpt-6-luna', true);
+      if (res.statusCode == 404 || res.statusCode == 400) {
+        res = await sendOpenAI('gpt-4.1-mini', false);
+      }
+      if (res.statusCode != 200) {
+        final err = _extractErrMsg(res.body);
+        throw Exception('ChatGPT (${res.statusCode}): $err');
+      }
+      final decoded = jsonDecode(res.body);
+      return '${decoded['choices'][0]['message']['content'] ?? ''}';
+    } else {
+      // Claude (Anthropic): claude-haiku-5-5 (fastest, no temperature param for 2026 API spec)
+      final res = await http
+          .post(
+            Uri.parse('https://api.anthropic.com/v1/messages'),
+            headers: {
+              'x-api-key': widget.apiKey,
+              'anthropic-version': '2023-06-01',
+              'content-type': 'application/json',
+            },
+            body: jsonEncode({
+              'model': 'claude-haiku-5-5',
+              'max_tokens': 1024,
+              'system': systemPrompt,
+              'messages': [
+                {'role': 'user', 'content': userText},
+              ],
+            }),
+          )
+          .timeout(timeout);
+
+      if (res.statusCode != 200) {
+        final err = _extractErrMsg(res.body);
+        throw Exception('Claude (${res.statusCode}): $err');
+      }
+      final decoded = jsonDecode(res.body);
+      final content = decoded['content'] as List;
+      final textBlock = content.firstWhere(
+        (b) => b is Map && b['type'] == 'text',
+        orElse: () => content.first,
+      );
+      return '${textBlock['text'] ?? ''}';
+    }
+  }
+
+  String _extractErrMsg(String body) {
+    try {
+      final m = jsonDecode(body);
+      if (m is Map && m['error'] is Map && m['error']['message'] != null) {
+        return '${m['error']['message']}';
+      }
+    } catch (_) {}
+    return body.length > 100 ? body.substring(0, 100) : body;
+  }
+
+  Map<String, dynamic> _parseJsonSafely(String raw) {
+    final cleaned = raw.replaceAll('```json', '').replaceAll('```', '').trim();
+    try {
+      return jsonDecode(cleaned) as Map<String, dynamic>;
+    } catch (_) {
+      final match = RegExp(r'\{[\s\S]*\}').firstMatch(cleaned);
+      if (match != null) {
+        return jsonDecode(match.group(0)!) as Map<String, dynamic>;
+      }
+      return {'mode': 'answer', 'reply': cleaned, 'operations': []};
+    }
+  }
+
+  Future<void> _callAI(String userText) async {
     setState(() {
-      widget.messages.add({'role': 'user', 'text': textInput ?? '🎙️ Voice'});
+      widget.messages.add({'role': 'user', 'text': userText});
       _isProcessing = true;
     });
     _scrollToBottom();
@@ -1971,32 +2481,37 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     try {
       final now = DateTime.now();
       final isIntelligent = widget.isEduMode && _eduAiMode == 'intelligent';
-      final model = isIntelligent ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
-      final thinkingLevel = isIntelligent ? 'low' : 'minimal';
 
       String prompt;
       if (!widget.isEduMode) {
         prompt = '''
-You are an ultra-fast, minimal AI assistant for daily expenses and routines.
+You are an ultra-fast AI assistant for daily expenses and routines.
 Current real date-time: ${now.toIso8601String()}
-Currently selected date: ${widget.selectedDateKey}
-All saved cost/routine data: ${jsonEncode(widget.costNotes)}
+Selected date: ${widget.selectedDateKey}
+Saved data: ${jsonEncode(widget.costNotes)}
 
-Rules:
-1. MULTI-DATE SUPPORT: A single voice/text input may mention items for MULTIPLE different dates (e.g., "yesterday 30 taka tea and today 50 taka rickshaw"). Return one object in "operations" per date!
-2. ADDING: Summarize long stories into 2-4 words with a short 1-2 word "category". Use "action": "add".
-3. UPDATING/EDITING EXISTING DATA: If user asks to update/change an existing item on a date (e.g., "change 20 taka lunch to 50 taka and update category"), use "action": "replace" for that date, and return the COMPLETE updated "routines" and "expenses" lists for that date with the requested change applied!
-4. QUESTIONS/SUMMARIES: If user asks a question (total expense, highest category in range, summary), leave "operations": [] and put the clear, concise answer in "reply".
+STRICT RULES:
+1. CATEGORY = SPECIFIC ENGLISH NAME: Whenever user mentions an item/food/expense (even in Bengali, e.g., "গ্রিল", "চা", "পরোটা", "রিক্সা ভাড়া"), convert that specific item name into clean ENGLISH Title Case and put it as "category" (e.g., "Grill", "Tea", "Paratha", "Rickshaw Fare"). Do NOT put generic "Food" when a specific item is named! Put optional short context in "item" (or leave "" if none). If no amount is mentioned, set "amount": 0.
+2. TIME RULE: Set "time" based ONLY on what the user says:
+   - "সকালে"/morning -> "08:00 AM"
+   - "দুপুরে"/noon -> "12:00 PM"
+   - "বিকালে"/afternoon -> "04:00 PM"
+   - "সন্ধ্যায়"/evening -> "06:30 PM"
+   - "রাতে"/night -> "09:00 PM"
+   - Specific time (e.g. "৩টায়") -> "03:00 PM"
+   - If user does NOT mention time or time-of-day, set "time": "Not Mentioned".
+3. MULTI-DATE & UPDATE: Return one object in "operations" per date. To update an existing item on a date, use "action": "replace" and return the complete updated "routines" & "expenses" lists for that date.
+4. QUESTIONS: For questions/summaries, set "operations": [] and write a direct, concise answer in "reply".
 
-Respond ONLY with JSON:
+Respond ONLY with valid JSON:
 {
-  "reply": "Short helpful reply in user's language",
+  "reply": "short confirmation or answer",
   "operations": [
     {
       "date": "YYYY-MM-DD",
       "action": "add" | "replace",
-      "routines": [{"time": "HH:MM AM/PM", "category": "...", "text": "..."}],
-      "expenses": [{"time": "HH:MM AM/PM", "category": "...", "item": "...", "amount": 0}]
+      "routines": [{"time": "Not Mentioned", "category": "...", "text": "..."}],
+      "expenses": [{"time": "Not Mentioned", "category": "Grill", "item": "", "amount": 0}]
     }
   ]
 }
@@ -2004,25 +2519,25 @@ Respond ONLY with JSON:
       } else {
         final currentPathNames = widget.eduPath.map((e) => e['name']).join(' > ');
         final cleanTree = _sanitizeEduForPrompt(widget.eduRoot);
-        final extraIntelligentRule = isIntelligent
+        final modeGuidance = isIntelligent
             ? '''
-INTELLIGENT MODE ACTIVE:
-- You also act as an expert tutor. If the user asks a question about ANY study topic, give a DIRECT, SHORT, INFORMATIVE, cleanly structured (bullet points) answer in "reply" with ZERO fluff or extra filler explanation.
-- If the user asks to explain/answer a topic AND save/add it to a specific folder/note, put the concise explanation in "reply" AND set "mode": "add_edu" with "target_path" and "new_items" containing the cleanly summarized points!
+INTELLIGENT MODE:
+- For any topic question, provide a DIRECT, SHORT, INFORMATIVE, cleanly structured answer (bullet points) in "reply" with ZERO filler/fluff.
+- If user asks to answer/explain AND save to a folder/note, put the concise explanation in "reply" AND set "mode": "add_edu" with "target_path" and "new_items".
 '''
             : '';
 
         prompt = '''
-You are an AI study assistant managing nested folders and educational notes.
-Currently opened path: $currentPathNames
-Full educational notes tree: ${jsonEncode(cleanTree)}
-$extraIntelligentRule
-Actions ("mode"):
-1. "add_edu": Summarize learnings into concise bullet points in "new_items": ["..."]. Set "target_path": ["FolderName", "NoteName"] (excluding "Home"; if unspecified, use current opened path excluding "Home").
-2. "move_edu" or "copy_edu": Move or copy a file/folder. Set "source_name": "exact name of file/folder", and "destination_path": ["TargetFolder", ...].
-3. "answer": Summarize notes or answer questions directly in "reply".
+You are a fast AI study assistant managing nested folders and notes.
+Current opened path: $currentPathNames
+Notes tree: ${jsonEncode(cleanTree)}
+$modeGuidance
+Modes:
+1. "add_edu": Summarize into short bullet points in "new_items": ["..."]. Set "target_path": ["Folder", "Note"] (excluding "Home"; default to current path if unspecified).
+2. "move_edu" or "copy_edu": Set "source_name": "exact name of file/folder" and "destination_path": ["TargetFolder"].
+3. "answer": Answer questions or summarize notes directly in "reply".
 
-Respond ONLY with JSON:
+Respond ONLY with valid JSON:
 {
   "mode": "add_edu" | "move_edu" | "copy_edu" | "answer",
   "target_path": [],
@@ -2034,68 +2549,32 @@ Respond ONLY with JSON:
 ''';
       }
 
-      final parts = <Map<String, dynamic>>[{'text': prompt}];
-      if (textInput != null) parts.add({'text': 'User: $textInput'});
-      if (audioBase64 != null) {
-        parts.add({'inlineData': {'mimeType': 'audio/mp4', 'data': audioBase64}});
-      }
+      final rawReply = await _callProviderAPI(prompt, userText, isIntelligent);
+      final ai = _parseJsonSafely(rawReply);
+      final reply = '${ai['reply'] ?? 'Done.'}';
 
-      final url = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${widget.apiKey}',
-      );
-
-      final res = await http
-          .post(
-            url,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'contents': [
-                {'parts': parts}
-              ],
-              'generationConfig': {
-                'responseMimeType': 'application/json',
-                'temperature': 0.2,
-                'thinkingConfig': {'thinkingLevel': thinkingLevel},
-              },
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        final rawText = decoded['candidates'][0]['content']['parts'][0]['text'] as String;
-        final clean = rawText.replaceAll('```json', '').replaceAll('```', '').trim();
-        final ai = jsonDecode(clean) as Map<String, dynamic>;
-        final reply = '${ai['reply'] ?? 'Done.'}';
-
-        if (!widget.isEduMode) {
-          final ops = (ai['operations'] as List? ?? [])
-              .map((e) => _deepMutable(e) as Map<String, dynamic>)
-              .toList();
-          if (ops.isNotEmpty) {
-            await widget.onCostOperations(ops);
-          }
-        } else {
-          await widget.onEduAction(ai);
-        }
-
-        if (mounted) {
-          setState(() => widget.messages.add({'role': 'ai', 'text': reply}));
+      if (!widget.isEduMode) {
+        final ops = (ai['operations'] as List? ?? [])
+            .map((e) => _deepMutable(e) as Map<String, dynamic>)
+            .toList();
+        if (ops.isNotEmpty) {
+          await widget.onCostOperations(ops);
         }
       } else {
-        if (mounted) {
-          setState(() => widget.messages
-              .add({'role': 'ai', 'text': 'API Error (${res.statusCode})'}));
-        }
+        await widget.onEduAction(ai);
+      }
+
+      if (mounted) {
+        setState(() => widget.messages.add({'role': 'ai', 'text': reply}));
       }
     } on TimeoutException {
       if (mounted) {
-        setState(() => widget.messages
-            .add({'role': 'ai', 'text': 'Timed out (15s). Check internet.'}));
+        setState(() =>
+            widget.messages.add({'role': 'ai', 'text': 'Timed out. Check internet or API key.'}));
       }
     } catch (e) {
       if (mounted) {
-        setState(() => widget.messages.add({'role': 'ai', 'text': 'Error: $e'}));
+        setState(() => widget.messages.add({'role': 'ai', 'text': '$e'}));
       }
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -2118,139 +2597,199 @@ Respond ONLY with JSON:
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final isNeo = !widget.isEduMode;
+
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: GlassSheet(
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.58,
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    widget.isEduMode ? 'Study AI' : 'Cost AI',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF80FFDB),
-                    ),
-                  ),
-                  if (widget.isEduMode)
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.06),
-                        borderRadius: BorderRadius.circular(16),
+      child: Container(
+        height: MediaQuery.of(context).size.height * 0.62,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        decoration: BoxDecoration(
+          color: isNeo ? const Color(0xFFFFFDF5) : const Color(0xFFE4E9F2),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: isNeo
+              ? const Border(
+                  top: BorderSide(color: Colors.black, width: 3),
+                  left: BorderSide(color: Colors.black, width: 3),
+                  right: BorderSide(color: Colors.black, width: 3),
+                )
+              : null,
+        ),
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      widget.isEduMode ? 'Study AI' : 'Cost AI',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: isNeo ? Colors.black : const Color(0xFF0D9488),
                       ),
-                      child: Row(
-                        children: [
-                          _aiModeChip('bot', 'Bot'),
-                          _aiModeChip('intelligent', 'Intelligent'),
-                        ],
-                      ),
                     ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 20),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              Expanded(
-                child: ListView.builder(
-                  controller: _scrollCtrl,
-                  itemCount: widget.messages.length,
-                  itemBuilder: (_, idx) {
-                    final m = widget.messages[idx];
-                    final isUser = m['role'] == 'user';
-                    return Align(
-                      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () => setState(
+                          () => _sttLocale = _sttLocale == 'bn_BD' ? 'en_US' : 'bn_BD'),
                       child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.8,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
-                          color: isUser
-                              ? const Color(0xFF64DFDF).withValues(alpha: 0.2)
-                              : Colors.white.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isUser
-                                ? const Color(0xFF64DFDF).withValues(alpha: 0.3)
-                                : Colors.white.withValues(alpha: 0.12),
-                          ),
+                          color: isNeo
+                              ? const Color(0xFFFFE66D)
+                              : Colors.white.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(8),
+                          border: isNeo ? Border.all(color: Colors.black, width: 1.5) : null,
                         ),
-                        child: Text(m['text'] ?? '', style: const TextStyle(fontSize: 13.5)),
+                        child: Text(
+                          _sttLocale == 'bn_BD' ? 'BN' : 'EN',
+                          style: const TextStyle(
+                              fontSize: 10.5, fontWeight: FontWeight.w800, color: Colors.black),
+                        ),
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
-              ),
-              if (_isProcessing)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 6),
-                  child: LinearProgressIndicator(
-                    minHeight: 2,
-                    color: Color(0xFF64DFDF),
-                    backgroundColor: Colors.transparent,
+                if (widget.isEduMode)
+                  NeuBox(
+                    padding: const EdgeInsets.all(3),
+                    borderRadius: 16,
+                    child: Row(
+                      children: [
+                        _aiModeChip('bot', 'Bot'),
+                        _aiModeChip('intelligent', 'Intelligent'),
+                      ],
+                    ),
                   ),
+                IconButton(
+                  icon: Icon(Icons.close,
+                      size: 20, color: isNeo ? Colors.black : const Color(0xFF1E293B)),
+                  onPressed: () => Navigator.pop(context),
                 ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  GestureDetector(
-                    onTap: _toggleMic,
+              ],
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollCtrl,
+                itemCount: widget.messages.length,
+                itemBuilder: (_, idx) {
+                  final m = widget.messages[idx];
+                  final isUser = m['role'] == 'user';
+                  return Align(
+                    alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
                     child: Container(
-                      width: 44,
-                      height: 44,
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.of(context).size.width * 0.8,
+                      ),
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _isRecording
-                            ? const Color(0xFFFF5E7E)
-                            : const Color(0xFF64DFDF).withValues(alpha: 0.2),
-                        border: Border.all(
-                          color: _isRecording
-                              ? const Color(0xFFFF5E7E)
-                              : const Color(0xFF64DFDF),
+                        color: isNeo
+                            ? (isUser ? const Color(0xFFFFE66D) : Colors.white)
+                            : (isUser ? const Color(0xFF0D9488) : const Color(0xFFE4E9F2)),
+                        borderRadius: BorderRadius.circular(isNeo ? 10 : 16),
+                        border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
+                        boxShadow: isNeo
+                            ? const [BoxShadow(color: Colors.black, offset: Offset(2, 2))]
+                            : [
+                                const BoxShadow(
+                                    color: Colors.white,
+                                    offset: Offset(-3, -3),
+                                    blurRadius: 6),
+                                const BoxShadow(
+                                    color: Color(0xFFB8C4D4),
+                                    offset: Offset(3, 3),
+                                    blurRadius: 6),
+                              ],
+                      ),
+                      child: Text(
+                        m['text'] ?? '',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: isNeo ? FontWeight.w600 : FontWeight.w500,
+                          color: isNeo
+                              ? Colors.black
+                              : (isUser ? Colors.white : const Color(0xFF1E293B)),
                         ),
                       ),
-                      child: Icon(
-                        _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
-                        color: _isRecording ? Colors.black : const Color(0xFF64DFDF),
-                        size: 22,
-                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _inputCtrl,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      decoration: InputDecoration(
-                        hintText: '...',
-                        filled: true,
-                        fillColor: Colors.white.withValues(alpha: 0.06),
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(20),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      onSubmitted: (_) => _sendText(),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    icon: const Icon(Icons.send_rounded, color: Color(0xFF64DFDF)),
-                    onPressed: _sendText,
-                  ),
-                ],
+                  );
+                },
               ),
-            ],
-          ),
+            ),
+            if (_isProcessing)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: LinearProgressIndicator(
+                  minHeight: 3,
+                  color: isNeo ? Colors.black : const Color(0xFF0D9488),
+                  backgroundColor: Colors.transparent,
+                ),
+              ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                GestureDetector(
+                  onTap: _toggleMic,
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _isListening
+                          ? const Color(0xFFFF5E7E)
+                          : (isNeo ? const Color(0xFF64DFDF) : const Color(0xFF0D9488)),
+                      border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
+                    ),
+                    child: Icon(
+                      _isListening ? Icons.stop_rounded : Icons.mic_rounded,
+                      color: isNeo ? Colors.black : Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _inputCtrl,
+                    style: TextStyle(
+                        color: isNeo ? Colors.black : const Color(0xFF1E293B), fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: _isListening ? 'Listening...' : 'Type or speak...',
+                      hintStyle:
+                          TextStyle(color: isNeo ? Colors.black38 : Colors.blueGrey.shade300),
+                      filled: true,
+                      fillColor: isNeo ? Colors.white : Colors.white.withValues(alpha: 0.7),
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
+                        borderSide: isNeo
+                            ? const BorderSide(color: Colors.black, width: 2)
+                            : BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
+                        borderSide: isNeo
+                            ? const BorderSide(color: Colors.black, width: 2.5)
+                            : BorderSide.none,
+                      ),
+                    ),
+                    onSubmitted: (_) => _sendText(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: Icon(Icons.send_rounded,
+                      color: isNeo ? Colors.black : const Color(0xFF0D9488)),
+                  onPressed: _sendText,
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -2261,17 +2800,17 @@ Respond ONLY with JSON:
     return GestureDetector(
       onTap: () => setState(() => _eduAiMode = id),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFF64DFDF).withValues(alpha: 0.25) : Colors.transparent,
+          color: active ? const Color(0xFF0D9488) : Colors.transparent,
           borderRadius: BorderRadius.circular(13),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: active ? const Color(0xFF80FFDB) : Colors.white60,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : const Color(0xFF475569),
           ),
         ),
       ),
@@ -2279,112 +2818,77 @@ Respond ONLY with JSON:
   }
 }
 
-// ==================== GLASSMORPHISM WIDGETS ====================
+// ==================== NEO-BRUTALISM & NEUMORPHISM WIDGETS ====================
 
-class GlassBackground extends StatelessWidget {
+class NeoBox extends StatelessWidget {
   final Widget child;
-  const GlassBackground({super.key, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF090D16), Color(0xFF111827), Color(0xFF0B111E)],
-            ),
-          ),
-        ),
-        Positioned(
-          top: -80,
-          left: -60,
-          child: Container(
-            width: 260,
-            height: 260,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFF64DFDF).withValues(alpha: 0.14),
-            ),
-          ),
-        ),
-        Positioned(
-          bottom: -100,
-          right: -60,
-          child: Container(
-            width: 280,
-            height: 280,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFF7400B8).withValues(alpha: 0.18),
-            ),
-          ),
-        ),
-        child,
-      ],
-    );
-  }
-}
-
-class GlassCard extends StatelessWidget {
-  final Widget child;
+  final Color color;
   final EdgeInsetsGeometry padding;
   final double borderRadius;
 
-  const GlassCard({
+  const NeoBox({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(16),
-    this.borderRadius = 18,
+    this.color = Colors.white,
+    this.padding = const EdgeInsets.all(14),
+    this.borderRadius = 10,
   });
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(borderRadius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(borderRadius),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.12),
-              width: 1,
-            ),
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: Colors.black, width: 2.5),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
           ),
-          child: child,
-        ),
+        ],
       ),
+      child: child,
     );
   }
 }
 
-class GlassSheet extends StatelessWidget {
+class NeuBox extends StatelessWidget {
   final Widget child;
-  const GlassSheet({super.key, required this.child});
+  final EdgeInsetsGeometry padding;
+  final double borderRadius;
+
+  const NeuBox({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+    this.borderRadius = 16,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          decoration: BoxDecoration(
-            color: const Color(0xFF12192A).withValues(alpha: 0.9),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-            border: Border(
-              top: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-            ),
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: const Color(0xFFE4E9F2),
+        borderRadius: BorderRadius.circular(borderRadius),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.white,
+            offset: Offset(-5, -5),
+            blurRadius: 10,
           ),
-          child: child,
-        ),
+          BoxShadow(
+            color: Color(0xFFB8C4D4),
+            offset: Offset(5, 5),
+            blurRadius: 10,
+          ),
+        ],
       ),
+      child: child,
     );
   }
 }
+```
