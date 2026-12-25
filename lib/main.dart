@@ -8,6 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+typedef StrMap = Map<String, String>;
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const VoiceNotesApp());
@@ -38,7 +41,7 @@ class RootScreen extends StatefulWidget {
 
 class _RootScreenState extends State<RootScreen> {
   String? _apiKey;
-  String _provider = 'gemini'; // 'gemini', 'openai', 'claude'
+  String _provider = 'gemini';
   bool _loading = true;
 
   @override
@@ -95,6 +98,12 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
   void initState() {
     super.initState();
     _selectedProvider = widget.initialProvider;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   Future<void> _save() async {
@@ -154,13 +163,15 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
                 const SizedBox(height: 18),
                 GestureDetector(
                   onTap: _save,
-                  child: NeoBox(
-                    color: const Color(0xFFFFE66D),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: const Center(
-                      child: Text('Save & Start',
-                          style: TextStyle(
-                              color: Colors.black, fontWeight: FontWeight.w900, fontSize: 15)),
+                  child: const NeoBox(
+                    color: Color(0xFFFFE66D),
+                    padding: EdgeInsets.symmetric(vertical: 14),
+                    child: Center(
+                      child: Text(
+                        'Save & Start',
+                        style: TextStyle(
+                            color: Colors.black, fontWeight: FontWeight.w900, fontSize: 15),
+                      ),
                     ),
                   ),
                 ),
@@ -203,7 +214,7 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
 
 dynamic _deepMutable(dynamic data) {
   if (data is Map) {
-    return data.map((k, v) => MapEntry('$k', _deepMutable(v)));
+    return data.map<String, dynamic>((k, v) => MapEntry('$k', _deepMutable(v)));
   } else if (data is List) {
     return data.map((e) => _deepMutable(e)).toList();
   }
@@ -233,21 +244,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Cost Note State
   DateTime _selectedDate = DateTime.now();
-  Map<String, dynamic> _costNotes = {};
-  List> _costTrash = [];
-  final List> _costChat = [];
+  JsonMap _costNotes = {};
+  List<JsonMap> _costTrash = [];
+  final List<StrMap> _costChat = [];
 
   // Educational Note State
-  Map<String, dynamic> _eduRoot = {
+  JsonMap _eduRoot = {
     'id': 'root',
     'name': 'Home',
     'type': 'folder',
     'pinned': false,
     'children': <dynamic>[],
   };
-  List> _eduPath = [];
-  List> _eduTrash = [];
-  final List> _eduChat = [];
+  List<JsonMap> _eduPath = [];
+  List<JsonMap> _eduTrash = [];
+  final List<StrMap> _eduChat = [];
 
   @override
   void initState() {
@@ -269,19 +280,17 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     setState(() {
       if (rawCost != null) {
-        _costNotes = _deepMutable(jsonDecode(rawCost)) as Map<String, dynamic>;
+        _costNotes = _deepMutable(jsonDecode(rawCost)) as JsonMap;
       }
       if (rawCostTrash != null) {
-        _costTrash =
-            (_deepMutable(jsonDecode(rawCostTrash)) as List).cast>();
+        _costTrash = (_deepMutable(jsonDecode(rawCostTrash)) as List).cast<JsonMap>();
       }
       if (rawEdu != null) {
-        _eduRoot = _deepMutable(jsonDecode(rawEdu)) as Map<String, dynamic>;
+        _eduRoot = _deepMutable(jsonDecode(rawEdu)) as JsonMap;
         _eduPath = [_eduRoot];
       }
       if (rawEduTrash != null) {
-        _eduTrash =
-            (_deepMutable(jsonDecode(rawEduTrash)) as List).cast>();
+        _eduTrash = (_deepMutable(jsonDecode(rawEduTrash)) as List).cast<JsonMap>();
       }
     });
   }
@@ -298,9 +307,9 @@ class _HomeScreenState extends State<HomeScreen> {
     await prefs.setString('edu_trash_v1', jsonEncode(_eduTrash));
   }
 
-  Map<String, dynamic> _getDayData(String key) {
+  JsonMap _getDayData(String key) {
     final existing = _costNotes[key];
-    if (existing is Map<String, dynamic>) {
+    if (existing is JsonMap) {
       existing['routines'] ??= <dynamic>[];
       existing['expenses'] ??= <dynamic>[];
       return existing;
@@ -788,11 +797,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final key = _dateKey(_selectedDate);
     final data = _getDayData(key);
     final list = data[type] as List;
-    final item = list[index] as Map<String, dynamic>;
+    final item = list[index] as JsonMap;
 
     final catCtrl = TextEditingController(text: '${item['category'] ?? ''}');
-    final titleCtrl =
-        TextEditingController(text: '${type == 'expenses' ? (item['item'] ?? '') : (item['text'] ?? '')}');
+    final titleCtrl = TextEditingController(
+        text: '${type == 'expenses' ? (item['item'] ?? '') : (item['text'] ?? '')}');
     final amtCtrl = TextEditingController(text: '${item['amount'] ?? 0}');
     final timeCtrl = TextEditingController(text: '${item['time'] ?? 'Not Mentioned'}');
 
@@ -877,7 +886,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _moveCostToTrash(String type, int index) async {
     final key = _dateKey(_selectedDate);
     final data = _getDayData(key);
-    final removed = (data[type] as List).removeAt(index) as Map<String, dynamic>;
+    final removed = (data[type] as List).removeAt(index) as JsonMap;
     _costTrash.insert(0, {'date': key, 'type': type, 'item': removed});
     _costNotes[key] = data;
     await _saveCostData();
@@ -934,7 +943,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemBuilder: (_, idx) {
                           final t = _costTrash[idx];
                           final type = t['type'] as String;
-                          final item = t['item'] as Map<String, dynamic>;
+                          final item = t['item'] as JsonMap;
                           final label = type == 'expenses'
                               ? '${item['category']} (৳${item['amount']})'
                               : '${item['category']}: ${item['text']}';
@@ -1002,9 +1011,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== EDUCATIONAL NOTE ACTIONS & TRASH (NEUMORPHISM) ====================
+  // ==================== EDUCATIONAL NOTE ACTIONS & TRASH ====================
 
-  Map<String, dynamic> get _currentEduNode => _eduPath.last;
+  JsonMap get _currentEduNode => _eduPath.last;
 
   Future<void> _createEduNode(String type) async {
     final ctrl = TextEditingController();
@@ -1056,7 +1065,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _togglePinEduNode(Map<String, dynamic> node) async {
+  Future<void> _togglePinEduNode(JsonMap node) async {
     final currentlyPinned = node['pinned'] == true;
     if (currentlyPinned) {
       node['pinned'] = false;
@@ -1073,7 +1082,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {});
   }
 
-  Future<void> _moveEduNodeToTrash(Map<String, dynamic> node) async {
+  Future<void> _moveEduNodeToTrash(JsonMap node) async {
     final children = _currentEduNode['children'] as List;
     children.remove(node);
     _eduTrash.insert(0, {
@@ -1087,7 +1096,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _moveEduItemToTrash(int idx) async {
     final items = _currentEduNode['items'] as List;
-    final removed = items.removeAt(idx) as Map<String, dynamic>;
+    final removed = items.removeAt(idx) as JsonMap;
     _eduTrash.insert(0, {
       'kind': 'item',
       'parentPathNames': _eduPath.map((e) => '${e['name']}').toList(),
@@ -1100,17 +1109,21 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _restoreEduTrash(int idx) async {
     final entry = _eduTrash.removeAt(idx);
     final pathNames = (entry['parentPathNames'] as List).map((e) => '$e').toList();
-    final data = entry['data'] as Map<String, dynamic>;
+    final data = entry['data'] as JsonMap;
 
-    Map<String, dynamic> cursor = _eduRoot;
+    JsonMap cursor = _eduRoot;
     for (int i = 1; i < pathNames.length; i++) {
       final targetName = pathNames[i];
       if (cursor['type'] == 'folder') {
         final children = cursor['children'] as List;
-        final match = children.cast?>().firstWhere(
-              (c) => c?['name'] == targetName,
-              orElse: () => null,
-            );
+        JsonMap? match;
+        for (final c in children) {
+          final m = c as JsonMap;
+          if (m['name'] == targetName) {
+            match = m;
+            break;
+          }
+        }
         if (match != null) {
           cursor = match;
         } else {
@@ -1188,7 +1201,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemBuilder: (_, idx) {
                           final t = _eduTrash[idx];
                           final kind = t['kind'] as String;
-                          final data = t['data'] as Map<String, dynamic>;
+                          final data = t['data'] as JsonMap;
                           final pathStr = (t['parentPathNames'] as List).join(' › ');
                           final title = kind == 'node'
                               ? '${data['name']}'
@@ -1311,7 +1324,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _editEduItem(int idx) async {
     final items = _currentEduNode['items'] as List;
-    final item = items[idx] as Map<String, dynamic>;
+    final item = items[idx] as JsonMap;
     final ctrl = TextEditingController(text: '${item['text'] ?? ''}');
     await showDialog(
       context: context,
@@ -1355,12 +1368,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ==================== TREE HELPERS FOR MOVE / COPY / ADD ====================
 
-  Map<String, dynamic>? _findNodeByNameRecursive(
-      Map<String, dynamic> current, String name, List> outParent) {
+  JsonMap? _findNodeByNameRecursive(
+      JsonMap current, String name, List<JsonMap> outParent) {
     if (current['type'] != 'folder') return null;
     final children = current['children'] as List;
     for (final c in children) {
-      final child = c as Map<String, dynamic>;
+      final child = c as JsonMap;
       if ('${child['name']}'.toLowerCase() == name.toLowerCase()) {
         outParent.add(current);
         return child;
@@ -1373,18 +1386,18 @@ class _HomeScreenState extends State<HomeScreen> {
     return null;
   }
 
-  List> _navigateOrCreateFolderPath(List<String> folderNames) {
-    Map<String, dynamic> cursor = _eduRoot;
-    List> path = [_eduRoot];
+  List<JsonMap> _navigateOrCreateFolderPath(List<String> folderNames) {
+    JsonMap cursor = _eduRoot;
+    final List<JsonMap> path = [_eduRoot];
 
     for (final seg in folderNames) {
       final name = seg.trim();
       if (name.isEmpty || name.toLowerCase() == 'home') continue;
       if (cursor['type'] != 'folder') break;
       final children = cursor['children'] as List;
-      Map<String, dynamic>? found;
+      JsonMap? found;
       for (final c in children) {
-        final m = c as Map<String, dynamic>;
+        final m = c as JsonMap;
         if ('${m['name']}'.toLowerCase() == name.toLowerCase() && m['type'] == 'folder') {
           found = m;
           break;
@@ -1422,7 +1435,7 @@ class _HomeScreenState extends State<HomeScreen> {
         costNotes: _costNotes,
         eduRoot: _eduRoot,
         eduPath: _eduPath,
-        onCostOperations: (List> ops) async {
+        onCostOperations: (List<JsonMap> ops) async {
           DateTime? lastDate;
           for (final op in ops) {
             final targetDate = '${op['date'] ?? _dateKey(_selectedDate)}';
@@ -1430,10 +1443,10 @@ class _HomeScreenState extends State<HomeScreen> {
             final dayData = _getDayData(targetDate);
 
             final newRoutines = (op['routines'] as List? ?? [])
-                .map((e) => _deepMutable(e) as Map<String, dynamic>)
+                .map((e) => _deepMutable(e) as JsonMap)
                 .toList();
             final newExpenses = (op['expenses'] as List? ?? [])
-                .map((e) => _deepMutable(e) as Map<String, dynamic>)
+                .map((e) => _deepMutable(e) as JsonMap)
                 .toList();
 
             if (action == 'replace') {
@@ -1454,14 +1467,14 @@ class _HomeScreenState extends State<HomeScreen> {
             setState(() {});
           }
         },
-        onEduAction: (Map<String, dynamic> ai) async {
+        onEduAction: (JsonMap ai) async {
           final mode = '${ai['mode'] ?? 'answer'}';
           if (mode == 'add_edu') {
             final targetPath = (ai['target_path'] as List? ?? []).map((e) => '$e').toList();
             final newItems = (ai['new_items'] as List? ?? []).map((e) => '$e').toList();
 
-            Map<String, dynamic> cursor = _eduRoot;
-            List> newPath = [_eduRoot];
+            JsonMap cursor = _eduRoot;
+            final List<JsonMap> newPath = [_eduRoot];
 
             final cleanSegs = targetPath
                 .where((s) => s.trim().isNotEmpty && s.trim().toLowerCase() != 'home')
@@ -1472,9 +1485,9 @@ class _HomeScreenState extends State<HomeScreen> {
               final isLast = (i == cleanSegs.length - 1);
               if (cursor['type'] == 'folder') {
                 final children = cursor['children'] as List;
-                Map<String, dynamic>? found;
+                JsonMap? found;
                 for (final c in children) {
-                  final m = c as Map<String, dynamic>;
+                  final m = c as JsonMap;
                   if ('${m['name']}'.toLowerCase() == segName.toLowerCase()) {
                     found = m;
                     break;
@@ -1505,9 +1518,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
             if (cursor['type'] == 'folder') {
               final children = cursor['children'] as List;
-              Map<String, dynamic>? quickNote;
+              JsonMap? quickNote;
               for (final c in children) {
-                final m = c as Map<String, dynamic>;
+                final m = c as JsonMap;
                 if (m['type'] == 'note') {
                   quickNote = m;
                   break;
@@ -1539,7 +1552,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 (ai['destination_path'] as List? ?? []).map((e) => '$e').toList();
 
             if (sourceName.isNotEmpty) {
-              final parentRef = >[];
+              final List<JsonMap> parentRef = [];
               final targetNode = _findNodeByNameRecursive(_eduRoot, sourceName, parentRef);
               if (targetNode != null && parentRef.isNotEmpty) {
                 final destPath = _navigateOrCreateFolderPath(destPathNames);
@@ -1550,7 +1563,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     (destFolder['children'] as List).add(targetNode);
                   } else {
                     final cloned =
-                        _deepMutable(jsonDecode(jsonEncode(targetNode))) as Map<String, dynamic>;
+                        _deepMutable(jsonDecode(jsonEncode(targetNode))) as JsonMap;
                     cloned['id'] = '${DateTime.now().millisecondsSinceEpoch}_copy';
                     (destFolder['children'] as List).add(cloned);
                   }
@@ -1612,7 +1625,6 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Column(
               children: [
-                // Top Switcher
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: isCost
@@ -1688,24 +1700,23 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Bottom-Right/Center Floating Mic Button
+            // Bottom-Right Floating Mic Button
             Positioned(
               bottom: 16,
               right: 20,
               child: GestureDetector(
                 onTap: _openChatSheet,
                 child: isCost
-                    ? NeoBox(
-                        color: const Color(0xFF64DFDF),
+                    ? const NeoBox(
+                        color: Color(0xFF64DFDF),
                         borderRadius: 34,
-                        padding: const EdgeInsets.all(16),
-                        child: const Icon(Icons.mic_rounded, color: Colors.black, size: 30),
+                        padding: EdgeInsets.all(16),
+                        child: Icon(Icons.mic_rounded, color: Colors.black, size: 30),
                       )
-                    : NeuBox(
+                    : const NeuBox(
                         borderRadius: 34,
-                        padding: const EdgeInsets.all(16),
-                        child: const Icon(Icons.mic_rounded,
-                            color: Color(0xFF0D9488), size: 30),
+                        padding: EdgeInsets.all(16),
+                        child: Icon(Icons.mic_rounded, color: Color(0xFF0D9488), size: 30),
                       ),
               ),
             ),
@@ -1757,7 +1768,7 @@ class _HomeScreenState extends State<HomeScreen> {
             label,
             style: TextStyle(
               fontSize: 13.5,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w700,
+              fontWeight: FontWeight.w700,
               color: active ? Colors.white : const Color(0xFF475569),
             ),
           ),
@@ -1808,10 +1819,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 8),
                   GestureDetector(
                     onTap: _manualAddCost,
-                    child: NeoBox(
+                    child: const NeoBox(
                       color: Colors.white,
-                      padding: const EdgeInsets.all(8),
-                      child: const Icon(Icons.add, size: 18, color: Colors.black),
+                      padding: EdgeInsets.all(8),
+                      child: Icon(Icons.add, size: 18, color: Colors.black),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1849,7 +1860,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     ...routines.asMap().entries.map((entry) {
                       final i = entry.key;
-                      final item = entry.value as Map<String, dynamic>;
+                      final item = entry.value as JsonMap;
                       final text = '${item['text'] ?? ''}';
                       final cat = '${item['category'] ?? 'Routine'}';
                       final time = '${item['time'] ?? 'Not Mentioned'}';
@@ -1914,11 +1925,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     }),
                     ...expenses.asMap().entries.map((entry) {
                       final i = entry.key;
-                      final item = entry.value as Map<String, dynamic>;
+                      final item = entry.value as JsonMap;
                       final detail = '${item['item'] ?? ''}';
                       final cat = '${item['category'] ?? 'Expense'}';
                       final time = '${item['time'] ?? 'Not Mentioned'}';
                       final amt = item['amount'] ?? 0;
+                      final amtNum = amt is num ? amt : (num.tryParse('$amt') ?? 0);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: GestureDetector(
@@ -1960,7 +1972,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                if (amt is num ? amt > 0 : (num.tryParse('$amt') ?? 0) > 0)
+                                if (amtNum > 0)
                                   Container(
                                     padding:
                                         const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -2104,7 +2116,7 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 95),
       itemCount: sorted.length,
       itemBuilder: (_, idx) {
-        final node = sorted[idx] as Map<String, dynamic>;
+        final node = sorted[idx] as JsonMap;
         final isFolder = node['type'] == 'folder';
         final isPinned = node['pinned'] == true;
         return Padding(
@@ -2169,7 +2181,7 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 95),
       itemCount: items.length,
       itemBuilder: (_, idx) {
-        final item = items[idx] as Map<String, dynamic>;
+        final item = items[idx] as JsonMap;
         final imgPath = item['imagePath'] as String?;
         final txt = '${item['text'] ?? ''}';
         final hasImg = imgPath != null && File(imgPath).existsSync();
@@ -2226,13 +2238,13 @@ class _AIChatSheet extends StatefulWidget {
   final String apiKey;
   final String provider;
   final bool isEduMode;
-  final List> messages;
+  final List<StrMap> messages;
   final String selectedDateKey;
-  final Map<String, dynamic> costNotes;
-  final Map<String, dynamic> eduRoot;
-  final List> eduPath;
-  final Future<void> Function(List> ops) onCostOperations;
-  final Future<void> Function(Map<String, dynamic> ai) onEduAction;
+  final JsonMap costNotes;
+  final JsonMap eduRoot;
+  final List<JsonMap> eduPath;
+  final Future<void> Function(List<JsonMap> ops) onCostOperations;
+  final Future<void> Function(JsonMap ai) onEduAction;
 
   const _AIChatSheet({
     required this.apiKey,
@@ -2258,8 +2270,8 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
   bool _isListening = false;
   bool _isProcessing = false;
-  String _eduAiMode = 'bot'; // 'bot' or 'intelligent'
-  String _sttLocale = 'bn_BD'; // Toggle between bn_BD and en_US
+  String _eduAiMode = 'bot';
+  String _sttLocale = 'bn_BD';
 
   @override
   void dispose() {
@@ -2316,13 +2328,13 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     await _callAI(txt);
   }
 
-  Map<String, dynamic> _sanitizeEduForPrompt(Map<String, dynamic> node) {
+  JsonMap _sanitizeEduForPrompt(JsonMap node) {
     if (node['type'] == 'folder') {
       return {
         'name': node['name'],
         'type': 'folder',
         'children': (node['children'] as List? ?? [])
-            .map((c) => _sanitizeEduForPrompt(c as Map<String, dynamic>))
+            .map((c) => _sanitizeEduForPrompt(c as JsonMap))
             .toList(),
       };
     } else {
@@ -2341,7 +2353,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     const timeout = Duration(seconds: 10);
 
     if (widget.provider == 'gemini') {
-      // Gemini 3.5 Flash-Lite: minimal thinking for Bot/Cost (~1-2s), low for Intelligent (~2-4s)
       final thinkingLevel = isIntelligent ? 'low' : 'minimal';
       final url = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${widget.apiKey}',
@@ -2378,9 +2389,8 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       );
       return '${textPart['text'] ?? ''}';
     } else if (widget.provider == 'openai') {
-      // ChatGPT (OpenAI): gpt-6-luna with reasoning_effort none/low (fallback gpt-4.1-mini)
       Future<http.Response> sendOpenAI(String modelName, bool useReasoning) {
-        final body = <String, dynamic>{
+        final JsonMap body = {
           'model': modelName,
           'response_format': {'type': 'json_object'},
           'messages': [
@@ -2414,7 +2424,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       final decoded = jsonDecode(res.body);
       return '${decoded['choices'][0]['message']['content'] ?? ''}';
     } else {
-      // Claude (Anthropic): claude-haiku-5-5 (fastest, no temperature param for 2026 API spec)
       final res = await http
           .post(
             Uri.parse('https://api.anthropic.com/v1/messages'),
@@ -2458,16 +2467,16 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     return body.length > 100 ? body.substring(0, 100) : body;
   }
 
-  Map<String, dynamic> _parseJsonSafely(String raw) {
+  JsonMap _parseJsonSafely(String raw) {
     final cleaned = raw.replaceAll('```json', '').replaceAll('```', '').trim();
     try {
-      return jsonDecode(cleaned) as Map<String, dynamic>;
+      return jsonDecode(cleaned) as JsonMap;
     } catch (_) {
       final match = RegExp(r'\{[\s\S]*\}').firstMatch(cleaned);
       if (match != null) {
-        return jsonDecode(match.group(0)!) as Map<String, dynamic>;
+        return jsonDecode(match.group(0)!) as JsonMap;
       }
-      return {'mode': 'answer', 'reply': cleaned, 'operations': []};
+      return {'mode': 'answer', 'reply': cleaned, 'operations': <dynamic>[]};
     }
   }
 
@@ -2555,7 +2564,7 @@ Respond ONLY with valid JSON:
 
       if (!widget.isEduMode) {
         final ops = (ai['operations'] as List? ?? [])
-            .map((e) => _deepMutable(e) as Map<String, dynamic>)
+            .map((e) => _deepMutable(e) as JsonMap)
             .toList();
         if (ops.isNotEmpty) {
           await widget.onCostOperations(ops);
@@ -2694,12 +2703,12 @@ Respond ONLY with valid JSON:
                         border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
                         boxShadow: isNeo
                             ? const [BoxShadow(color: Colors.black, offset: Offset(2, 2))]
-                            : [
-                                const BoxShadow(
+                            : const [
+                                BoxShadow(
                                     color: Colors.white,
                                     offset: Offset(-3, -3),
                                     blurRadius: 6),
-                                const BoxShadow(
+                                BoxShadow(
                                     color: Color(0xFFB8C4D4),
                                     offset: Offset(3, 3),
                                     blurRadius: 6),
