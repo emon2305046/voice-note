@@ -1,7 +1,7 @@
 name: voice_notes
 description: Personal AI Voice Assistant with Neo-Brutalism & Neumorphism UI.
 publish_to: 'none'
-version: 3.1.0+1
+version: 3.0.0+1
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -12,7 +12,6 @@ dependencies:
   http: ^1.2.2
   shared_preferences: ^2.3.2
   speech_to_text: ^7.0.0
-  record: ^6.2.1
   path_provider: ^2.1.4
   image_picker: ^1.1.2
 
