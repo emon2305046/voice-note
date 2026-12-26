@@ -18,6 +18,64 @@ void main() {
   runApp(const VoiceNotesApp());
 }
 
+Future<StrMap> _testApiConnection(String provider, String rawKey) async {
+  final key = rawKey.trim();
+  if (key.isEmpty) return {'ok': '0', 'msg': 'API key is empty.'};
+  try {
+    if (provider == 'gemini') {
+      final res = await http
+          .get(
+            Uri.parse('https://generativelanguage.googleapis.com/v1beta/models'),
+            headers: {'x-goog-api-key': key},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        final list = (decoded['models'] as List? ?? [])
+            .map((m) => '${(m as Map)['name'] ?? ''}'.replaceFirst('models/', ''))
+            .toList();
+        const preferred = [
+          'gemini-helium',
+          'gemini-4-hydrogen',
+          'gemini-3.8-flash',
+          'gemini-3.5-flash-lite',
+        ];
+        final found = preferred.where((p) => list.contains(p)).toList();
+        final summary = found.isNotEmpty
+            ? 'Ready: ${found.join(', ')}'
+            : 'Key Valid (${list.length} models)';
+        return {'ok': '1', 'msg': summary};
+      }
+      return {'ok': '0', 'msg': 'Error ${res.statusCode}: ${_extractErrStatic(res.body)}'};
+    } else if (provider == 'openai') {
+      final res = await http
+          .get(
+            Uri.parse('https://api.openai.com/v1/models'),
+            headers: {'Authorization': 'Bearer $key'},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        return {'ok': '1', 'msg': 'OpenAI Key Valid!'};
+      }
+      return {'ok': '0', 'msg': 'Error ${res.statusCode}: ${_extractErrStatic(res.body)}'};
+    } else {
+      return {'ok': '1', 'msg': 'Key saved. Send a message to verify Claude.'};
+    }
+  } catch (e) {
+    return {'ok': '0', 'msg': 'Network error: $e'};
+  }
+}
+
+String _extractErrStatic(String body) {
+  try {
+    final m = jsonDecode(body);
+    if (m is Map && m['error'] is Map && m['error']['message'] != null) {
+      return '${m['error']['message']}';
+    }
+  } catch (_) {}
+  return body.length > 110 ? body.substring(0, 110) : body;
+}
+
 class VoiceNotesApp extends StatelessWidget {
   const VoiceNotesApp({super.key});
 
@@ -57,7 +115,7 @@ class _RootScreenState extends State<RootScreen> {
     if (!mounted) return;
     setState(() {
       _provider = prefs.getString('ai_provider') ?? 'gemini';
-      _apiKey = prefs.getString('active_api_key') ?? prefs.getString('gemini_api_key');
+      _apiKey = (prefs.getString('active_api_key') ?? prefs.getString('gemini_api_key'))?.trim();
       _loading = false;
     });
   }
@@ -95,6 +153,9 @@ class ApiSetupScreen extends StatefulWidget {
 class _ApiSetupScreenState extends State<ApiSetupScreen> {
   final _controller = TextEditingController();
   late String _selectedProvider;
+  bool _testing = false;
+  String? _testMsg;
+  bool _testOk = false;
 
   @override
   void initState() {
@@ -106,6 +167,20 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _runTest() async {
+    setState(() {
+      _testing = true;
+      _testMsg = null;
+    });
+    final res = await _testApiConnection(_selectedProvider, _controller.text);
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _testOk = res['ok'] == '1';
+      _testMsg = res['msg'];
+    });
   }
 
   Future<void> _save() async {
@@ -162,20 +237,62 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 18),
-                GestureDetector(
-                  onTap: _save,
-                  child: const NeoBox(
-                    color: Color(0xFFFFE66D),
-                    padding: EdgeInsets.symmetric(vertical: 14),
-                    child: Center(
-                      child: Text(
-                        'Save & Start',
-                        style: TextStyle(
-                            color: Colors.black, fontWeight: FontWeight.w900, fontSize: 15),
-                      ),
+                if (_testMsg != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: _testOk ? const Color(0xFFA8F0C6) : const Color(0xFFFF9F9F),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.black, width: 1.5),
+                    ),
+                    child: Text(
+                      _testMsg!,
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700, color: Colors.black),
                     ),
                   ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: GestureDetector(
+                        onTap: _testing ? null : _runTest,
+                        child: NeoBox(
+                          color: const Color(0xFF64DFDF),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          child: Center(
+                            child: Text(
+                              _testing ? '...' : 'Test Key',
+                              style: const TextStyle(
+                                  color: Colors.black, fontWeight: FontWeight.w900, fontSize: 14),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 3,
+                      child: GestureDetector(
+                        onTap: _save,
+                        child: const NeoBox(
+                          color: Color(0xFFFFE66D),
+                          padding: EdgeInsets.symmetric(vertical: 14),
+                          child: Center(
+                            child: Text(
+                              'Save & Start',
+                              style: TextStyle(
+                                  color: Colors.black, fontWeight: FontWeight.w900, fontSize: 15),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -189,7 +306,10 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
     final active = _selectedProvider == id;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _selectedProvider = id),
+        onTap: () => setState(() {
+          _selectedProvider = id;
+          _testMsg = null;
+        }),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10),
           alignment: Alignment.center,
@@ -339,6 +459,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final keyCtrl = TextEditingController(
       text: prefs.getString('key_$selectedProv') ?? widget.apiKey,
     );
+    bool testing = false;
+    String? testMsg;
+    bool testOk = false;
 
     if (!mounted) return;
     await showDialog(
@@ -352,56 +475,97 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           title: const Text('Change API',
               style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 17)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  _dialogProvChip('gemini', 'Gemini', selectedProv, (v) {
-                    setDState(() {
-                      selectedProv = v;
-                      keyCtrl.text = prefs.getString('key_$v') ?? '';
-                    });
-                  }),
-                  const SizedBox(width: 6),
-                  _dialogProvChip('openai', 'ChatGPT', selectedProv, (v) {
-                    setDState(() {
-                      selectedProv = v;
-                      keyCtrl.text = prefs.getString('key_$v') ?? '';
-                    });
-                  }),
-                  const SizedBox(width: 6),
-                  _dialogProvChip('claude', 'Claude', selectedProv, (v) {
-                    setDState(() {
-                      selectedProv = v;
-                      keyCtrl.text = prefs.getString('key_$v') ?? '';
-                    });
-                  }),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: keyCtrl,
-                obscureText: true,
-                style: const TextStyle(color: Colors.black, fontSize: 14),
-                decoration: InputDecoration(
-                  hintText: '${selectedProv.toUpperCase()} API Key',
-                  hintStyle: const TextStyle(color: Colors.black38),
-                  filled: true,
-                  fillColor: Colors.white,
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: Colors.black, width: 2),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: Colors.black, width: 2.5),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    _dialogProvChip('gemini', 'Gemini', selectedProv, (v) {
+                      setDState(() {
+                        selectedProv = v;
+                        keyCtrl.text = prefs.getString('key_$v') ?? '';
+                        testMsg = null;
+                      });
+                    }),
+                    const SizedBox(width: 6),
+                    _dialogProvChip('openai', 'ChatGPT', selectedProv, (v) {
+                      setDState(() {
+                        selectedProv = v;
+                        keyCtrl.text = prefs.getString('key_$v') ?? '';
+                        testMsg = null;
+                      });
+                    }),
+                    const SizedBox(width: 6),
+                    _dialogProvChip('claude', 'Claude', selectedProv, (v) {
+                      setDState(() {
+                        selectedProv = v;
+                        keyCtrl.text = prefs.getString('key_$v') ?? '';
+                        testMsg = null;
+                      });
+                    }),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: keyCtrl,
+                  obscureText: true,
+                  style: const TextStyle(color: Colors.black, fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: '${selectedProv.toUpperCase()} API Key',
+                    hintStyle: const TextStyle(color: Colors.black38),
+                    filled: true,
+                    fillColor: Colors.white,
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.black, width: 2),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.black, width: 2.5),
+                    ),
                   ),
                 ),
-              ),
-            ],
+                if (testMsg != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: testOk ? const Color(0xFFA8F0C6) : const Color(0xFFFF9F9F),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.black, width: 1.5),
+                    ),
+                    child: Text(
+                      testMsg!,
+                      style: const TextStyle(
+                          fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.black),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
           actions: [
+            TextButton(
+              onPressed: testing
+                  ? null
+                  : () async {
+                      setDState(() {
+                        testing = true;
+                        testMsg = null;
+                      });
+                      final r = await _testApiConnection(selectedProv, keyCtrl.text);
+                      if (!ctx.mounted) return;
+                      setDState(() {
+                        testing = false;
+                        testOk = r['ok'] == '1';
+                        testMsg = r['msg'];
+                      });
+                    },
+              child: Text(testing ? 'Testing...' : 'Test',
+                  style: const TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.w800)),
+            ),
             TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
@@ -1473,34 +1637,35 @@ class _HomeScreenState extends State<HomeScreen> {
         eduPath: _eduPath,
         onQuickSaveEdu: _quickSaveToCurrentEdu,
         onCostOperations: (List<JsonMap> ops) async {
-          List<JsonMap> parse(dynamic v) => (v is List ? v : const [])
-              .whereType<Map>()
-              .map((e) => _deepMutable(e) as JsonMap)
-              .toList();
-
           DateTime? lastDate;
           for (final op in ops) {
             final targetDate = '${op['date'] ?? _dateKey(_selectedDate)}';
-            final parsed = DateTime.tryParse(targetDate);
-            if (parsed == null || _dateKey(parsed) != targetDate) continue;
-
+            final action = '${op['action'] ?? 'add'}';
             final dayData = _getDayData(targetDate);
-            if ('${op['action']}' == 'replace') {
-              // AI যে list পাঠায়নি সেটা আগের মতোই থাকবে
-              if (op['routines'] is List) dayData['routines'] = parse(op['routines']);
-              if (op['expenses'] is List) dayData['expenses'] = parse(op['expenses']);
+
+            final newRoutines = (op['routines'] as List? ?? [])
+                .map((e) => _deepMutable(e) as JsonMap)
+                .toList();
+            final newExpenses = (op['expenses'] as List? ?? [])
+                .map((e) => _deepMutable(e) as JsonMap)
+                .toList();
+
+            if (action == 'replace') {
+              dayData['routines'] = newRoutines;
+              dayData['expenses'] = newExpenses;
             } else {
-              (dayData['routines'] as List).addAll(parse(op['routines']));
-              (dayData['expenses'] as List).addAll(parse(op['expenses']));
+              (dayData['routines'] as List).addAll(newRoutines);
+              (dayData['expenses'] as List).addAll(newExpenses);
             }
             _costNotes[targetDate] = dayData;
-            lastDate = parsed;
+            final p = DateTime.tryParse(targetDate);
+            if (p != null) lastDate = p;
           }
           await _saveCostData();
-          if (mounted) {
-            setState(() {
-              if (lastDate != null) _selectedDate = lastDate;
-            });
+          if (mounted && lastDate != null) {
+            setState(() => _selectedDate = lastDate!);
+          } else if (mounted) {
+            setState(() {});
           }
         },
         onEduAction: (JsonMap ai) async {
@@ -1599,11 +1764,7 @@ class _HomeScreenState extends State<HomeScreen> {
             if (sourceName.isNotEmpty) {
               final List<JsonMap> parentRef = [];
               final targetNode = _findNodeByNameRecursive(_eduRoot, sourceName, parentRef);
-              final intoItself = targetNode != null &&
-                  targetNode['type'] == 'folder' &&
-                  destPathNames
-                      .any((n) => n.trim().toLowerCase() == sourceName.toLowerCase());
-              if (targetNode != null && parentRef.isNotEmpty && !intoItself) {
+              if (targetNode != null && parentRef.isNotEmpty) {
                 final destPath = _navigateOrCreateFolderPath(destPathNames);
                 final destFolder = destPath.last;
                 if (destFolder['type'] == 'folder') {
@@ -2315,14 +2476,19 @@ class _AIChatSheet extends StatefulWidget {
 }
 
 class _AIChatSheetState extends State<_AIChatSheet> {
+  static const List<String> _geminiModels = [
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+  ];
+
   final _httpClient = http.Client();
   final _recorder = AudioRecorder();
   final _stt = SpeechToText();
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
 
-  // Voice State
-  bool _isStarting = false;
   bool _isRecording = false;
   bool _isTranscribing = false;
   bool _isProcessing = false;
@@ -2333,7 +2499,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   Timer? _recordTimer;
   Timer? _ampTimer;
 
-  // Live WebSocket Streaming State (Gemini Live Transcribe 1)
   WebSocket? _ws;
   StreamSubscription? _wsSub;
   StreamSubscription<Uint8List>? _pcmSub;
@@ -2343,12 +2508,12 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   bool _liveHadTranscript = false;
   String _liveBaseText = '';
   String _liveTranscript = '';
-  String _liveFinal = '';
   Completer<void>? _finalizeCompleter;
 
   String _eduAiMode = 'bot';
   String _sttLocale = 'bn_BD';
   String _sttBaseText = '';
+  String? _cachedWorkingGeminiModel;
   DateTime _lastScrollTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
@@ -2382,7 +2547,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
   Future<StrMap> _resolveTranscriptionProvider() async {
     if (widget.provider == 'gemini' || widget.provider == 'openai') {
-      return {'provider': widget.provider, 'key': widget.apiKey};
+      return {'provider': widget.provider, 'key': widget.apiKey.trim()};
     }
     final prefs = await SharedPreferences.getInstance();
     final geminiKey = (prefs.getString('key_gemini') ?? '').trim();
@@ -2417,30 +2582,30 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   Uint8List _wrapPcmWithWavHeader(Uint8List pcmBytes) {
     final dataSize = pcmBytes.length;
     final header = ByteData(44);
-    header.setUint8(0, 0x52); // R
-    header.setUint8(1, 0x49); // I
-    header.setUint8(2, 0x46); // F
-    header.setUint8(3, 0x46); // F
+    header.setUint8(0, 0x52);
+    header.setUint8(1, 0x49);
+    header.setUint8(2, 0x46);
+    header.setUint8(3, 0x46);
     header.setUint32(4, 36 + dataSize, Endian.little);
-    header.setUint8(8, 0x57); // W
-    header.setUint8(9, 0x41); // A
-    header.setUint8(10, 0x56); // V
-    header.setUint8(11, 0x45); // E
-    header.setUint8(12, 0x66); // f
-    header.setUint8(13, 0x6D); // m
-    header.setUint8(14, 0x74); // t
-    header.setUint8(15, 0x20); // space
+    header.setUint8(8, 0x57);
+    header.setUint8(9, 0x41);
+    header.setUint8(10, 0x56);
+    header.setUint8(11, 0x45);
+    header.setUint8(12, 0x66);
+    header.setUint8(13, 0x6D);
+    header.setUint8(14, 0x74);
+    header.setUint8(15, 0x20);
     header.setUint32(16, 16, Endian.little);
-    header.setUint16(20, 1, Endian.little); // PCM
-    header.setUint16(22, 1, Endian.little); // Mono
-    header.setUint32(24, 16000, Endian.little); // Sample rate
-    header.setUint32(28, 32000, Endian.little); // Byte rate
-    header.setUint16(32, 2, Endian.little); // Block align
-    header.setUint16(34, 16, Endian.little); // Bits per sample
-    header.setUint8(36, 0x64); // d
-    header.setUint8(37, 0x61); // a
-    header.setUint8(38, 0x74); // t
-    header.setUint8(39, 0x61); // a
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, 1, Endian.little);
+    header.setUint32(24, 16000, Endian.little);
+    header.setUint32(28, 32000, Endian.little);
+    header.setUint16(32, 2, Endian.little);
+    header.setUint16(34, 16, Endian.little);
+    header.setUint8(36, 0x64);
+    header.setUint8(37, 0x61);
+    header.setUint8(38, 0x74);
+    header.setUint8(39, 0x61);
     header.setUint32(40, dataSize, Endian.little);
 
     final out = Uint8List(44 + dataSize);
@@ -2475,18 +2640,8 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     if (_isProcessing || _isTranscribing) return;
     if (_isRecording) {
       await _stopAndConvertVoice();
-      return;
-    }
-    if (_isStarting) return;
-    _isStarting = true;
-    try {
+    } else {
       await _startContinuousVoice();
-    } catch (e) {
-      if (mounted) {
-        setState(() => widget.messages.add({'role': 'ai', 'text': 'Voice error: $e'}));
-      }
-    } finally {
-      _isStarting = false;
     }
   }
 
@@ -2494,7 +2649,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     final resolved = await _resolveTranscriptionProvider();
     final transProv = resolved['provider'] ?? 'stt';
     final transKey = resolved['key'] ?? '';
-    _liveTranscript = '';
 
     if (transProv == 'stt') {
       await _startContinuousSttFallback();
@@ -2520,7 +2674,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   Future<void> _startGeminiLiveVoice(String geminiKey) async {
     _liveBaseText = _inputCtrl.text.trim();
     _liveTranscript = '';
-    _liveFinal = '';
     _liveHadTranscript = false;
     _wsSetupDone = false;
     _pendingPcm.clear();
@@ -2598,27 +2751,18 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
             final sc = msg['serverContent'];
             if (sc is Map) {
-              // কথা বলার সময়কার preview
-              final interim = sc['interimInputTranscription'];
-              if (interim is Map) {
-                final t = '${interim['text'] ?? ''}'.trim();
-                if (t.isNotEmpty) {
-                  _liveTranscript = '$_liveFinal $t'.trim();
-                  _updateInputWithLiveText();
-                }
-              }
-              // Final text
               final it = sc['inputTranscription'];
               if (it is Map) {
                 final t = '${it['text'] ?? ''}'.trim();
                 if (t.isNotEmpty) {
-                  _liveFinal = '$_liveFinal $t'.trim();
-                  _liveTranscript = _liveFinal;
                   _liveHadTranscript = true;
+                  _liveTranscript = t;
                   _updateInputWithLiveText();
-                  if (_finalizeCompleter != null && !_finalizeCompleter!.isCompleted) {
-                    _finalizeCompleter!.complete();
-                  }
+                }
+                if (it['finished'] == true &&
+                    _finalizeCompleter != null &&
+                    !_finalizeCompleter!.isCompleted) {
+                  _finalizeCompleter!.complete();
                 }
               }
               if (sc['turnComplete'] == true &&
@@ -2629,8 +2773,14 @@ class _AIChatSheetState extends State<_AIChatSheet> {
             }
           } catch (_) {}
         },
-        onError: (_) {},
+        onError: (_) {
+          _wsSetupDone = false;
+          _ws = null;
+        },
         onDone: () {
+          if (!_wsSetupDone) {
+            _ws = null;
+          }
           if (_finalizeCompleter != null && !_finalizeCompleter!.isCompleted) {
             _finalizeCompleter!.complete();
           }
@@ -2750,7 +2900,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
           _ws!.add(jsonEncode({
             'realtimeInput': {'activityEnd': <String, dynamic>{}},
           }));
-          await _finalizeCompleter!.future.timeout(const Duration(milliseconds: 3000));
+          await _finalizeCompleter!.future.timeout(const Duration(milliseconds: 1500));
         } catch (_) {}
       }
       await _closeLiveWs();
@@ -2766,8 +2916,15 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         final wavBytes = _wrapPcmWithWavHeader(pcmBytes);
         final text = await _transcribeAudioBytes(wavBytes, 'audio/wav', 'voice.wav');
         if (mounted && text.isNotEmpty) {
-          _liveTranscript = text;
-          _updateInputWithLiveText();
+          if (_liveBaseText.isEmpty) {
+            _appendTranscribedText(text);
+          } else {
+            setState(() {
+              final combined = '$_liveBaseText $text';
+              _inputCtrl.text = combined;
+              _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
+            });
+          }
         }
       } else if (path != null) {
         final file = File(path);
@@ -2833,10 +2990,9 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     }
     if (mounted) {
       setState(() {
-        if (_liveTranscript.isNotEmpty) {
+        if (_liveBaseText.isNotEmpty && _liveHadTranscript) {
           _inputCtrl.text = _liveBaseText;
           _inputCtrl.selection = TextSelection.collapsed(offset: _liveBaseText.length);
-          _liveTranscript = '';
         }
         _isRecording = false;
         _usingSttFallback = false;
@@ -2918,80 +3074,96 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     );
   }
 
+  String? _geminiThinkingLevelFor(String model, bool isIntelligent) {
+    if (model == 'gemini-4-hydrogen') {
+      return 'low';
+    }
+    if (model == 'gemini-helium' || model == 'gemini-3.5-flash-lite') {
+      return isIntelligent ? 'low' : 'minimal';
+    }
+    return isIntelligent ? 'low' : null;
+  }
+
   Future<String> _transcribeAudioBytes(
       Uint8List bytes, String mimeType, String fileName) async {
     final resolved = await _resolveTranscriptionProvider();
     final prov = resolved['provider'] ?? '';
-    final key = resolved['key'] ?? '';
+    final key = (resolved['key'] ?? '').trim();
     if (key.isEmpty) return '';
 
     const timeout = Duration(seconds: 25);
 
     if (prov == 'gemini') {
       final b64 = base64Encode(bytes);
-      var res = await _httpClient
-          .post(
-            Uri.parse('https://generativelanguage.googleapis.com/v1beta/interactions'),
-            headers: {'Content-Type': 'application/json', 'x-goog-api-key': key},
-            body: jsonEncode({
-              'model': 'gemini-transcribe-1',
-              'input': [
-                {'type': 'audio', 'data': b64, 'mime_type': mimeType},
-              ],
-            }),
-          )
-          .timeout(timeout);
+      final candidates = [
+        'gemini-transcribe-1',
+        'gemini-helium',
+        'gemini-4-hydrogen',
+        'gemini-3.8-flash',
+        'gemini-3.5-flash-lite',
+      ];
 
-      if (res.statusCode == 200) {
-        final out = StringBuffer();
-        final data = jsonDecode(res.body);
-        for (final step in (data['steps'] as List? ?? [])) {
-          if (step['type'] != 'model_output') continue;
-          for (final c in (step['content'] as List? ?? [])) {
-            if (c['type'] == 'text') out.write(c['text']);
+      String lastErr = '';
+      for (final model in candidates) {
+        final isAsr = model == 'gemini-transcribe-1';
+        final JsonMap body = {
+          'contents': [
+            {
+              'parts': isAsr
+                  ? [
+                      {
+                        'inlineData': {'mimeType': mimeType, 'data': b64},
+                      }
+                    ]
+                  : [
+                      {
+                        'text':
+                            'Transcribe the audio verbatim. Speaker may mix Bengali (বাংলা) and English. Write Bengali in বাংলা script and English words/numbers in English. Output ONLY the plain text.'
+                      },
+                      {
+                        'inlineData': {'mimeType': mimeType, 'data': b64},
+                      }
+                    ],
+            }
+          ],
+        };
+        if (!isAsr) {
+          final lvl = _geminiThinkingLevelFor(model, false);
+          if (lvl != null) {
+            body['generationConfig'] = {
+              'thinkingConfig': {'thinkingLevel': lvl},
+            };
           }
         }
-        return out.toString().trim();
-      }
 
-      // Fallback
-      res = await _httpClient
-          .post(
-            Uri.parse(
-              'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=$key',
-            ),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'contents': [
-                {
-                  'parts': [
-                    {
-                      'text':
-                          'Transcribe the audio verbatim. Speaker may mix Bengali (বাংলা) and English. Write Bengali in বাংলা script and English words/numbers in English. Output ONLY the plain text.'
-                    },
-                    {
-                      'inlineData': {'mimeType': mimeType, 'data': b64},
-                    }
-                  ]
-                }
-              ],
-              'generationConfig': {
-                'thinkingConfig': {'thinkingLevel': 'minimal'},
+        final res = await _httpClient
+            .post(
+              Uri.parse(
+                'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+              ),
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': key,
               },
-            }),
-          )
-          .timeout(timeout);
+              body: jsonEncode(body),
+            )
+            .timeout(timeout);
 
-      if (res.statusCode != 200) {
-        throw Exception('Gemini (${res.statusCode}): ${_extractErrMsg(res.body)}');
+        if (res.statusCode == 200) {
+          final decoded = jsonDecode(res.body);
+          final parts = decoded['candidates'][0]['content']['parts'] as List;
+          final textPart = parts.firstWhere(
+            (p) => p is Map && p['thought'] != true && p['text'] != null,
+            orElse: () => parts.last,
+          );
+          return '${textPart['text'] ?? ''}'.trim();
+        }
+        lastErr = 'Gemini $model (${res.statusCode}): ${_extractErrMsg(res.body)}';
+        if (res.statusCode == 401) {
+          break;
+        }
       }
-      final decoded = jsonDecode(res.body);
-      final parts = decoded['candidates'][0]['content']['parts'] as List;
-      final textPart = parts.firstWhere(
-        (p) => p is Map && p['thought'] != true && p['text'] != null,
-        orElse: () => parts.last,
-      );
-      return '${textPart['text'] ?? ''}'.trim();
+      throw Exception(lastErr);
     } else if (prov == 'openai') {
       Future<http.Response> sendWhisper(String modelName) async {
         final req = http.MultipartRequest(
@@ -3120,7 +3292,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     void Function(String partialReply)? onStreamReply,
   }) async {
     final timeout = isIntelligent ? const Duration(seconds: 30) : const Duration(seconds: 12);
-    final thinkingLevel = isIntelligent ? 'low' : 'minimal';
+    final key = widget.apiKey.trim();
 
     final List<JsonMap> contents = [];
     for (final h in historyTurns) {
@@ -3138,29 +3310,37 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       ],
     });
 
-    final payload = jsonEncode({
-      'systemInstruction': {
-        'parts': [
-          {'text': systemPrompt}
-        ],
-      },
-      'contents': contents,
-      'generationConfig': {
+    Future<String> runRequest(String modelName, bool includeThinking, bool useStream) async {
+      final JsonMap genConfig = {
         'responseMimeType': 'application/json',
         'maxOutputTokens': isIntelligent ? 4096 : 1536,
-        'thinkingConfig': {'thinkingLevel': thinkingLevel},
-      },
-    });
+      };
+      if (includeThinking) {
+        final lvl = _geminiThinkingLevelFor(modelName, isIntelligent);
+        if (lvl != null) {
+          genConfig['thinkingConfig'] = {'thinkingLevel': lvl};
+        }
+      }
 
-    Future<String> runRequest(String modelName) async {
-      if (isIntelligent && onStreamReply != null) {
+      final payload = jsonEncode({
+        'systemInstruction': {
+          'parts': [
+            {'text': systemPrompt}
+          ],
+        },
+        'contents': contents,
+        'generationConfig': genConfig,
+      });
+
+      if (useStream && onStreamReply != null) {
         final req = http.Request(
           'POST',
           Uri.parse(
-            'https://generativelanguage.googleapis.com/v1beta/models/$modelName:streamGenerateContent?alt=sse&key=${widget.apiKey}',
+            'https://generativelanguage.googleapis.com/v1beta/models/$modelName:streamGenerateContent?alt=sse',
           ),
         );
         req.headers['Content-Type'] = 'application/json';
+        req.headers['x-goog-api-key'] = key;
         req.body = payload;
 
         final streamed = await _httpClient.send(req).timeout(timeout);
@@ -3200,9 +3380,12 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         final res = await _httpClient
             .post(
               Uri.parse(
-                'https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=${widget.apiKey}',
+                'https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent',
               ),
-              headers: {'Content-Type': 'application/json'},
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': key,
+              },
               body: payload,
             )
             .timeout(timeout);
@@ -3220,14 +3403,41 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       }
     }
 
-    try {
-      return await runRequest('gemini-helium');
-    } on _ApiHttpException catch (e) {
-      if (e.statusCode == 404 || e.statusCode == 400) {
-        return await runRequest('gemini-3.5-flash-lite');
-      }
-      throw Exception('Gemini (${e.statusCode}): ${e.message}');
+    final List<String> tryOrder = [];
+    if (_cachedWorkingGeminiModel != null) {
+      tryOrder.add(_cachedWorkingGeminiModel!);
     }
+    for (final m in _geminiModels) {
+      if (!tryOrder.contains(m)) tryOrder.add(m);
+    }
+
+    _ApiHttpException? lastErr;
+    for (final model in tryOrder) {
+      try {
+        final result = await runRequest(model, true, isIntelligent);
+        _cachedWorkingGeminiModel = model;
+        return result;
+      } on _ApiHttpException catch (e) {
+        lastErr = e;
+        if (e.statusCode == 400) {
+          try {
+            final retryNoThink = await runRequest(model, false, false);
+            _cachedWorkingGeminiModel = model;
+            return retryNoThink;
+          } on _ApiHttpException catch (e2) {
+            lastErr = e2;
+          }
+        }
+        if (e.statusCode == 401) {
+          throw Exception('Invalid API Key (${e.statusCode}): ${e.message}');
+        }
+      }
+    }
+
+    if (lastErr != null) {
+      throw Exception('Gemini (${lastErr.statusCode}): ${lastErr.message}');
+    }
+    throw Exception('Gemini request failed.');
   }
 
   Future<String> _callProviderAPI(
@@ -3248,6 +3458,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     }
 
     final timeout = isIntelligent ? const Duration(seconds: 30) : const Duration(seconds: 12);
+    final key = widget.apiKey.trim();
 
     if (widget.provider == 'openai') {
       final List<JsonMap> msgs = [
@@ -3274,7 +3485,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
             .post(
               Uri.parse('https://api.openai.com/v1/chat/completions'),
               headers: {
-                'Authorization': 'Bearer ${widget.apiKey}',
+                'Authorization': 'Bearer $key',
                 'Content-Type': 'application/json',
               },
               body: jsonEncode(body),
@@ -3283,7 +3494,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       }
 
       var res = await sendOpenAI('gpt-6-luna', true);
-      if (res.statusCode == 404 || res.statusCode == 400) {
+      if (res.statusCode == 404 || res.statusCode == 400 || res.statusCode == 429) {
         res = await sendOpenAI('gpt-4.1-mini', false);
       }
       if (res.statusCode != 200) {
@@ -3306,7 +3517,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
           .post(
             Uri.parse('https://api.anthropic.com/v1/messages'),
             headers: {
-              'x-api-key': widget.apiKey,
+              'x-api-key': key,
               'anthropic-version': '2023-06-01',
               'content-type': 'application/json',
             },
@@ -3333,23 +3544,10 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     }
   }
 
-  String _extractErrMsg(String body) {
-    try {
-      final m = jsonDecode(body);
-      if (m is Map && m['error'] is Map && m['error']['message'] != null) {
-        return '${m['error']['message']}';
-      }
-    } catch (_) {}
-    return body.length > 100 ? body.substring(0, 100) : body;
-  }
+  String _extractErrMsg(String body) => _extractErrStatic(body);
 
   JsonMap _parseJsonSafely(String raw) {
-    var cleaned = raw.trim();
-    if (cleaned.startsWith('```')) {
-      cleaned = cleaned
-          .replaceFirst(RegExp(r'^```(?:json)?\s*'), '')
-          .replaceFirst(RegExp(r'\s*```$'), '');
-    }
+    final cleaned = raw.replaceAll('```json', '').replaceAll('```', '').trim();
     try {
       return jsonDecode(cleaned) as JsonMap;
     } catch (_) {
@@ -3377,16 +3575,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     });
     _scrollToBottom();
 
-    // Sheet বন্ধ হলেও reply chat history-তে থাকবে
-    void showAi(String msg) {
-      if (streamBubbleIdx != null) {
-        widget.messages[streamBubbleIdx!]['text'] = msg;
-      } else {
-        widget.messages.add({'role': 'ai', 'text': msg});
-      }
-      if (mounted) setState(() {});
-    }
-
     try {
       final now = DateTime.now();
       final historyTurns = _buildHistoryTurns(prevMessages, isIntelligent ? 8 : 4);
@@ -3400,14 +3588,14 @@ Selected date: ${widget.selectedDateKey}
 Saved data: ${jsonEncode(widget.costNotes)}
 
 STRICT RULES:
-1. CATEGORY = SPECIFIC ENGLISH NAME: Whenever user mentions an item/food/expense (even in Bengali, e.g., "গ্রিল", "চা", "পরোটা", "রিক্সা ভাড়া"), convert that specific item name into clean ENGLISH Title Case and put it as "category" (e.g., "Grill", "Tea", "Paratha", "Rickshaw Fare"). Do NOT put generic "Food" when a specific item is named! Put optional short context in "item" (or leave "" if none). If no amount is mentioned, set "amount": 0.
+1. CATEGORY = SPECIFIC ENGLISH NAME: Whenever user mentions an item/food/expense (even in Bengali, e.g., "গ্রিল", "চা", "পরোটা", "রিক্সা ভাড়া"), convert that specific item name into clean ENGLISH Title Case and put it as "category" (e.g., "Grill", "Tea", "Paratha", "Rickshaw Fare"). Do NOT put generic "Food" when a specific item is named! Put optional short context in "item" (or leave "" if none). If no amount is mentioned, set "amount": 0.
 2. TIME RULE: Set "time" based ONLY on what the user says:
    - "সকালে"/morning -> "08:00 AM"
    - "দুপুরে"/noon -> "12:00 PM"
    - "বিকালে"/afternoon -> "04:00 PM"
-   - "সন্ধ্যায়"/evening -> "06:30 PM"
+   - "সন্ধ্যায়"/evening -> "06:30 PM"
    - "রাতে"/night -> "09:00 PM"
-   - Specific time (e.g. "৩টায়") -> "03:00 PM"
+   - Specific time (e.g. "৩টায়") -> "03:00 PM"
    - If user does NOT mention time or time-of-day, set "time": "Not Mentioned".
 3. MULTI-DATE & UPDATE: Return one object in "operations" per date. To update an existing item on a date, use "action": "replace" and return the complete updated "routines" & "expenses" lists for that date.
 4. QUESTIONS: For questions/summaries, set "operations": [] and write a direct, concise answer in "reply".
@@ -3494,11 +3682,36 @@ Respond ONLY with valid JSON ("reply" MUST be the FIRST key so it streams immedi
         await widget.onEduAction(ai);
       }
 
-      showAi(reply);
+      if (mounted) {
+        setState(() {
+          if (streamBubbleIdx != null) {
+            widget.messages[streamBubbleIdx!]['text'] = reply;
+          } else {
+            widget.messages.add({'role': 'ai', 'text': reply});
+          }
+        });
+      }
     } on TimeoutException {
-      showAi('Timed out. Check internet or API key.');
+      if (mounted) {
+        setState(() {
+          const msg = 'Timed out. Check internet or API key.';
+          if (streamBubbleIdx != null) {
+            widget.messages[streamBubbleIdx!]['text'] = msg;
+          } else {
+            widget.messages.add({'role': 'ai', 'text': msg});
+          }
+        });
+      }
     } catch (e) {
-      showAi('$e');
+      if (mounted) {
+        setState(() {
+          if (streamBubbleIdx != null) {
+            widget.messages[streamBubbleIdx!]['text'] = '$e';
+          } else {
+            widget.messages.add({'role': 'ai', 'text': '$e'});
+          }
+        });
+      }
     } finally {
       if (mounted) setState(() => _isProcessing = false);
       _scrollToBottom();
@@ -3512,7 +3725,7 @@ Respond ONLY with valid JSON ("reply" MUST be the FIRST key so it streams immedi
       _lastScrollTime = now;
     }
     Future.delayed(const Duration(milliseconds: 60), () {
-      if (mounted && _scrollCtrl.hasClients) {
+      if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
           _scrollCtrl.position.maxScrollExtent,
           duration: const Duration(milliseconds: 160),
