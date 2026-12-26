@@ -37,8 +37,6 @@ Future<StrMap> _testApiConnection(String provider, String rawKey) async {
         const preferred = [
           'gemini-helium',
           'gemini-4-hydrogen',
-          'gemini-3.8-flash',
-          'gemini-3.5-flash-lite',
         ];
         final found = preferred.where((p) => list.contains(p)).toList();
         final summary = found.isNotEmpty
@@ -2479,9 +2477,8 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   static const List<String> _geminiModels = [
     'gemini-helium',
     'gemini-4-hydrogen',
-    'gemini-3.8-flash',
-    'gemini-3.5-flash-lite',
   ];
+  static const Duration _geminiRequestTimeout = Duration(seconds: 5);
 
   final _httpClient = http.Client();
   final _recorder = AudioRecorder();
@@ -2506,6 +2503,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   final BytesBuilder _pcmBackupBuffer = BytesBuilder(copy: false);
   bool _wsSetupDone = false;
   bool _liveHadTranscript = false;
+  bool _liveTranscriptFinished = false;
   String _liveBaseText = '';
   String _liveTranscript = '';
   Completer<void>? _finalizeCompleter;
@@ -2513,7 +2511,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   String _eduAiMode = 'bot';
   String _sttLocale = 'bn_BD';
   String _sttBaseText = '';
-  String? _cachedWorkingGeminiModel;
   DateTime _lastScrollTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
@@ -2565,6 +2562,14 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     final m = (totalSeconds ~/ 60).toString().padLeft(2, '0');
     final s = (totalSeconds % 60).toString().padLeft(2, '0');
     return '$m:$s';
+  }
+
+  Duration _remainingUntil(DateTime deadline) {
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining.isNegative || remaining == Duration.zero) {
+      throw TimeoutException('Gemini request exceeded its 5-second deadline.');
+    }
+    return remaining;
   }
 
   double _computePcmAmplitude(Uint8List bytes) {
@@ -2675,6 +2680,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     _liveBaseText = _inputCtrl.text.trim();
     _liveTranscript = '';
     _liveHadTranscript = false;
+    _liveTranscriptFinished = false;
     _wsSetupDone = false;
     _pendingPcm.clear();
     _pcmBackupBuffer.clear();
@@ -2756,19 +2762,45 @@ class _AIChatSheetState extends State<_AIChatSheet> {
                 final t = '${it['text'] ?? ''}'.trim();
                 if (t.isNotEmpty) {
                   _liveHadTranscript = true;
-                  _liveTranscript = t;
+                  if (_liveTranscript.isEmpty || t.startsWith(_liveTranscript)) {
+                    _liveTranscript = t;
+                  } else if (!_liveTranscript.startsWith(t)) {
+                    final previousWords = _liveTranscript.split(RegExp(r'\s+'));
+                    final nextWords = t.split(RegExp(r'\s+'));
+                    var overlap = 0;
+                    final maxOverlap = previousWords.length < nextWords.length
+                        ? previousWords.length
+                        : nextWords.length;
+                    for (var size = maxOverlap; size > 0; size--) {
+                      final matches = List.generate(
+                        size,
+                        (index) => previousWords[previousWords.length - size + index] ==
+                            nextWords[index],
+                      ).every((match) => match);
+                      if (matches) {
+                        overlap = size;
+                        break;
+                      }
+                    }
+                    _liveTranscript = [
+                      ...previousWords,
+                      ...nextWords.skip(overlap),
+                    ].join(' ');
+                  }
                   _updateInputWithLiveText();
                 }
-                if (it['finished'] == true &&
-                    _finalizeCompleter != null &&
-                    !_finalizeCompleter!.isCompleted) {
-                  _finalizeCompleter!.complete();
+                if (it['finished'] == true) {
+                  _liveTranscriptFinished = true;
+                  if (_finalizeCompleter != null && !_finalizeCompleter!.isCompleted) {
+                    _finalizeCompleter!.complete();
+                  }
                 }
               }
-              if (sc['turnComplete'] == true &&
-                  _finalizeCompleter != null &&
-                  !_finalizeCompleter!.isCompleted) {
-                _finalizeCompleter!.complete();
+              if (sc['turnComplete'] == true) {
+                _liveTranscriptFinished = true;
+                if (_finalizeCompleter != null && !_finalizeCompleter!.isCompleted) {
+                  _finalizeCompleter!.complete();
+                }
               }
             }
           } catch (_) {}
@@ -2868,6 +2900,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   }
 
   Future<void> _stopAndConvertVoice() async {
+    final transcriptionDeadline = DateTime.now().add(_geminiRequestTimeout);
     _recordTimer?.cancel();
     _ampTimer?.cancel();
 
@@ -2900,12 +2933,16 @@ class _AIChatSheetState extends State<_AIChatSheet> {
           _ws!.add(jsonEncode({
             'realtimeInput': {'activityEnd': <String, dynamic>{}},
           }));
-          await _finalizeCompleter!.future.timeout(const Duration(milliseconds: 1500));
+          final remaining = _remainingUntil(transcriptionDeadline);
+          final finalizeWait = remaining < const Duration(milliseconds: 1500)
+              ? remaining
+              : const Duration(milliseconds: 1500);
+          await _finalizeCompleter!.future.timeout(finalizeWait);
         } catch (_) {}
       }
       await _closeLiveWs();
 
-      if (_liveHadTranscript && _liveTranscript.isNotEmpty) {
+      if (_liveTranscriptFinished && _liveTranscript.isNotEmpty) {
         _updateInputWithLiveText();
         _pcmBackupBuffer.clear();
         return;
@@ -2914,7 +2951,12 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       final pcmBytes = _pcmBackupBuffer.takeBytes();
       if (pcmBytes.length > 1600) {
         final wavBytes = _wrapPcmWithWavHeader(pcmBytes);
-        final text = await _transcribeAudioBytes(wavBytes, 'audio/wav', 'voice.wav');
+        final text = await _transcribeAudioBytes(
+          wavBytes,
+          'audio/wav',
+          'voice.wav',
+          deadline: transcriptionDeadline,
+        );
         if (mounted && text.isNotEmpty) {
           if (_liveBaseText.isEmpty) {
             _appendTranscribedText(text);
@@ -2931,7 +2973,12 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         if (await file.exists()) {
           final bytes = await file.readAsBytes();
           if (bytes.length >= 400) {
-            final text = await _transcribeAudioBytes(bytes, 'audio/mp4', 'voice.m4a');
+            final text = await _transcribeAudioBytes(
+              bytes,
+              'audio/mp4',
+              'voice.m4a',
+              deadline: transcriptionDeadline,
+            );
             if (mounted && text.isNotEmpty) {
               _appendTranscribedText(text);
             }
@@ -3075,32 +3122,30 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   }
 
   String? _geminiThinkingLevelFor(String model, bool isIntelligent) {
-    if (model == 'gemini-4-hydrogen') {
-      return 'low';
-    }
-    if (model == 'gemini-helium' || model == 'gemini-3.5-flash-lite') {
+    if (_geminiModels.contains(model)) {
       return isIntelligent ? 'low' : 'minimal';
     }
     return isIntelligent ? 'low' : null;
   }
 
   Future<String> _transcribeAudioBytes(
-      Uint8List bytes, String mimeType, String fileName) async {
+    Uint8List bytes,
+    String mimeType,
+    String fileName, {
+    DateTime? deadline,
+  }) async {
     final resolved = await _resolveTranscriptionProvider();
     final prov = resolved['provider'] ?? '';
     final key = (resolved['key'] ?? '').trim();
     if (key.isEmpty) return '';
 
-    const timeout = Duration(seconds: 25);
-
     if (prov == 'gemini') {
+      deadline ??= DateTime.now().add(_geminiRequestTimeout);
       final b64 = base64Encode(bytes);
       final candidates = [
         'gemini-transcribe-1',
         'gemini-helium',
         'gemini-4-hydrogen',
-        'gemini-3.8-flash',
-        'gemini-3.5-flash-lite',
       ];
 
       String lastErr = '';
@@ -3147,7 +3192,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
               },
               body: jsonEncode(body),
             )
-            .timeout(timeout);
+            .timeout(_remainingUntil(deadline));
 
         if (res.statusCode == 200) {
           final decoded = jsonDecode(res.body);
@@ -3159,12 +3204,13 @@ class _AIChatSheetState extends State<_AIChatSheet> {
           return '${textPart['text'] ?? ''}'.trim();
         }
         lastErr = 'Gemini $model (${res.statusCode}): ${_extractErrMsg(res.body)}';
-        if (res.statusCode == 401) {
+        if (res.statusCode != 400 && res.statusCode != 404) {
           break;
         }
       }
       throw Exception(lastErr);
     } else if (prov == 'openai') {
+      const timeout = Duration(seconds: 25);
       Future<http.Response> sendWhisper(String modelName) async {
         final req = http.MultipartRequest(
           'POST',
@@ -3291,7 +3337,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     bool isIntelligent, {
     void Function(String partialReply)? onStreamReply,
   }) async {
-    final timeout = isIntelligent ? const Duration(seconds: 30) : const Duration(seconds: 12);
+    final deadline = DateTime.now().add(_geminiRequestTimeout);
     final key = widget.apiKey.trim();
 
     final List<JsonMap> contents = [];
@@ -3310,10 +3356,14 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       ],
     });
 
-    Future<String> runRequest(String modelName, bool includeThinking, bool useStream) async {
+    Future<String> runRequest(
+      String modelName,
+      bool includeThinking,
+      bool useStream,
+    ) async {
       final JsonMap genConfig = {
         'responseMimeType': 'application/json',
-        'maxOutputTokens': isIntelligent ? 4096 : 1536,
+        'maxOutputTokens': isIntelligent ? 2048 : 512,
       };
       if (includeThinking) {
         final lvl = _geminiThinkingLevelFor(modelName, isIntelligent);
@@ -3343,37 +3393,45 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         req.headers['x-goog-api-key'] = key;
         req.body = payload;
 
-        final streamed = await _httpClient.send(req).timeout(timeout);
+        final streamed =
+            await _httpClient.send(req).timeout(_remainingUntil(deadline));
         if (streamed.statusCode != 200) {
-          final errBody = await streamed.stream.bytesToString();
+          final errBody =
+              await streamed.stream.bytesToString().timeout(_remainingUntil(deadline));
           throw _ApiHttpException(streamed.statusCode, _extractErrMsg(errBody));
         }
 
         final rawBuf = StringBuffer();
-        await for (final line
-            in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
-          final trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          final dataStr = trimmed.substring(5).trim();
-          if (dataStr.isEmpty || dataStr == '[DONE]') continue;
-          try {
-            final chunk = jsonDecode(dataStr);
-            final candidates = chunk['candidates'] as List?;
-            if (candidates != null && candidates.isNotEmpty) {
-              final parts = candidates[0]['content']?['parts'] as List?;
-              if (parts != null) {
-                for (final p in parts) {
-                  if (p is Map && p['thought'] != true && p['text'] != null) {
-                    rawBuf.write('${p['text']}');
+        final lines = StreamIterator(
+          streamed.stream.transform(utf8.decoder).transform(const LineSplitter()),
+        );
+        try {
+          while (await lines.moveNext().timeout(_remainingUntil(deadline))) {
+            final trimmed = lines.current.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            final dataStr = trimmed.substring(5).trim();
+            if (dataStr.isEmpty || dataStr == '[DONE]') continue;
+            try {
+              final chunk = jsonDecode(dataStr);
+              final candidates = chunk['candidates'] as List?;
+              if (candidates != null && candidates.isNotEmpty) {
+                final parts = candidates[0]['content']?['parts'] as List?;
+                if (parts != null) {
+                  for (final p in parts) {
+                    if (p is Map && p['thought'] != true && p['text'] != null) {
+                      rawBuf.write('${p['text']}');
+                    }
+                  }
+                  final partial = _extractPartialReply(rawBuf.toString());
+                  if (partial.isNotEmpty) {
+                    onStreamReply?.call(partial);
                   }
                 }
-                final partial = _extractPartialReply(rawBuf.toString());
-                if (partial.isNotEmpty) {
-                  onStreamReply(partial);
-                }
               }
-            }
-          } catch (_) {}
+            } catch (_) {}
+          }
+        } finally {
+          await lines.cancel();
         }
         return rawBuf.toString();
       } else {
@@ -3388,7 +3446,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
               },
               body: payload,
             )
-            .timeout(timeout);
+            .timeout(_remainingUntil(deadline));
 
         if (res.statusCode != 200) {
           throw _ApiHttpException(res.statusCode, _extractErrMsg(res.body));
@@ -3403,26 +3461,26 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       }
     }
 
-    final List<String> tryOrder = [];
-    if (_cachedWorkingGeminiModel != null) {
-      tryOrder.add(_cachedWorkingGeminiModel!);
-    }
-    for (final m in _geminiModels) {
-      if (!tryOrder.contains(m)) tryOrder.add(m);
+    final preferredModels = isIntelligent
+        ? ['gemini-4-hydrogen', 'gemini-helium']
+        : ['gemini-helium', 'gemini-4-hydrogen'];
+    final List<String> tryOrder = [...preferredModels];
+    for (final model in _geminiModels) {
+      if (!tryOrder.contains(model)) {
+        tryOrder.add(model);
+      }
     }
 
     _ApiHttpException? lastErr;
     for (final model in tryOrder) {
       try {
-        final result = await runRequest(model, true, isIntelligent);
-        _cachedWorkingGeminiModel = model;
+        final result = await runRequest(model, true, onStreamReply != null);
         return result;
       } on _ApiHttpException catch (e) {
         lastErr = e;
         if (e.statusCode == 400) {
           try {
-            final retryNoThink = await runRequest(model, false, false);
-            _cachedWorkingGeminiModel = model;
+            final retryNoThink = await runRequest(model, false, onStreamReply != null);
             return retryNoThink;
           } on _ApiHttpException catch (e2) {
             lastErr = e2;
@@ -3430,6 +3488,9 @@ class _AIChatSheetState extends State<_AIChatSheet> {
         }
         if (e.statusCode == 401) {
           throw Exception('Invalid API Key (${e.statusCode}): ${e.message}');
+        }
+        if (e.statusCode != 400 && e.statusCode != 404) {
+          throw Exception('Gemini (${e.statusCode}): ${e.message}');
         }
       }
     }
@@ -3562,9 +3623,10 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   Future<void> _callAI(String userText) async {
     final prevMessages = List<StrMap>.from(widget.messages);
     final isIntelligent = widget.isEduMode && _eduAiMode == 'intelligent';
-    final canStream = isIntelligent && widget.provider == 'gemini';
+    final canStream = widget.provider == 'gemini';
 
     int? streamBubbleIdx;
+    var partialStreamReply = '';
     setState(() {
       widget.messages.add({'role': 'user', 'text': userText});
       if (canStream) {
@@ -3659,6 +3721,7 @@ Respond ONLY with valid JSON ("reply" MUST be the FIRST key so it streams immedi
         historyTurns,
         isIntelligent,
         onStreamReply: (partial) {
+          partialStreamReply = partial;
           if (mounted && streamBubbleIdx != null) {
             setState(() {
               widget.messages[streamBubbleIdx!]['text'] = partial;
@@ -3694,7 +3757,9 @@ Respond ONLY with valid JSON ("reply" MUST be the FIRST key so it streams immedi
     } on TimeoutException {
       if (mounted) {
         setState(() {
-          const msg = 'Timed out. Check internet or API key.';
+          final msg = partialStreamReply.isEmpty
+              ? 'Timed out. Check internet or API key.'
+              : '$partialStreamReply\n\n(Response timed out; no changes were saved.)';
           if (streamBubbleIdx != null) {
             widget.messages[streamBubbleIdx!]['text'] = msg;
           } else {
