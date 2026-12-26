@@ -2478,7 +2478,7 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     'gemini-helium',
     'gemini-4-hydrogen',
   ];
-  static const Duration _geminiRequestTimeout = Duration(seconds: 5);
+  static const Duration _geminiRequestTimeout = Duration(seconds: 7);
 
   final _httpClient = http.Client();
   final _recorder = AudioRecorder();
@@ -3142,43 +3142,30 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     if (prov == 'gemini') {
       deadline ??= DateTime.now().add(_geminiRequestTimeout);
       final b64 = base64Encode(bytes);
-      final candidates = [
-        'gemini-transcribe-1',
-        'gemini-helium',
-        'gemini-4-hydrogen',
-      ];
+      const candidates = ['gemini-helium', 'gemini-4-hydrogen'];
 
       String lastErr = '';
       for (final model in candidates) {
-        final isAsr = model == 'gemini-transcribe-1';
         final JsonMap body = {
           'contents': [
             {
-              'parts': isAsr
-                  ? [
-                      {
-                        'inlineData': {'mimeType': mimeType, 'data': b64},
-                      }
-                    ]
-                  : [
-                      {
-                        'text':
-                            'Transcribe the audio verbatim. Speaker may mix Bengali (বাংলা) and English. Write Bengali in বাংলা script and English words/numbers in English. Output ONLY the plain text.'
-                      },
-                      {
-                        'inlineData': {'mimeType': mimeType, 'data': b64},
-                      }
-                    ],
+              'parts': [
+                {
+                  'text':
+                      'Transcribe the audio verbatim. Speaker may mix Bengali (বাংলা) and English. Write Bengali in বাংলা script and English words/numbers in English. Output ONLY the plain text.'
+                },
+                {
+                  'inlineData': {'mimeType': mimeType, 'data': b64},
+                }
+              ],
             }
           ],
         };
-        if (!isAsr) {
-          final lvl = _geminiThinkingLevelFor(model, false);
-          if (lvl != null) {
-            body['generationConfig'] = {
-              'thinkingConfig': {'thinkingLevel': lvl},
-            };
-          }
+        final lvl = _geminiThinkingLevelFor(model, false);
+        if (lvl != null) {
+          body['generationConfig'] = {
+            'thinkingConfig': {'thinkingLevel': lvl},
+          };
         }
 
         final res = await _httpClient
@@ -3461,18 +3448,8 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       }
     }
 
-    final preferredModels = isIntelligent
-        ? ['gemini-4-hydrogen', 'gemini-helium']
-        : ['gemini-helium', 'gemini-4-hydrogen'];
-    final List<String> tryOrder = [...preferredModels];
-    for (final model in _geminiModels) {
-      if (!tryOrder.contains(model)) {
-        tryOrder.add(model);
-      }
-    }
-
     _ApiHttpException? lastErr;
-    for (final model in tryOrder) {
+    for (final model in _geminiModels) {
       try {
         final result = await runRequest(model, true, onStreamReply != null);
         return result;
