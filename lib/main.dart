@@ -27,6 +27,11 @@ class VoiceNotesApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         fontFamily: 'Roboto',
+        scaffoldBackgroundColor: const Color(0xFFE4E9F2),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0D9488),
+          surface: const Color(0xFFE4E9F2),
+        ),
       ),
       home: const RootScreen(),
     );
@@ -65,7 +70,7 @@ class _RootScreenState extends State<RootScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(backgroundColor: Color(0xFFFFFDF5), body: SizedBox.shrink());
+      return const Scaffold(backgroundColor: Color(0xFFE4E9F2), body: SizedBox.shrink());
     }
     if (_apiKey == null || _apiKey!.trim().isEmpty) {
       return ApiSetupScreen(onSaved: _loadKey);
@@ -110,7 +115,7 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFFFDF5),
+      backgroundColor: const Color(0xFFE4E9F2),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -130,14 +135,14 @@ class _ApiSetupScreenState extends State<ApiSetupScreen> {
                     hintText: 'Gemini API Key',
                     hintStyle: const TextStyle(color: Colors.black38),
                     filled: true,
-                    fillColor: const Color(0xFFF3F0E6),
+                    fillColor: const Color(0xFFE4E9F2),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Colors.black, width: 2),
+                      borderSide: BorderSide.none,
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Colors.black, width: 2.5),
+                      borderSide: BorderSide.none,
                     ),
                   ),
                 ),
@@ -193,7 +198,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _mode = 0; // 0 = Cost Note (Neo-Brutalism), 1 = Educational Note (Neumorphism)
+  int _mode = 0; // 0 = Cost Note, 1 = Educational Note
 
   // Cost Note State
   DateTime _selectedDate = DateTime.now();
@@ -290,10 +295,10 @@ class _HomeScreenState extends State<HomeScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFFFFFDF5),
+        backgroundColor: const Color(0xFFE4E9F2),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: Colors.black, width: 2.5),
+          side: BorderSide.none,
         ),
         title: const Text('Change API',
             style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 17)),
@@ -305,14 +310,14 @@ class _HomeScreenState extends State<HomeScreen> {
             hintText: 'Gemini API Key',
             hintStyle: const TextStyle(color: Colors.black38),
             filled: true,
-            fillColor: Colors.white,
+            fillColor: const Color(0xFFE4E9F2),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: Colors.black, width: 2),
+              borderSide: BorderSide.none,
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: Colors.black, width: 2.5),
+              borderSide: BorderSide.none,
             ),
           ),
         ),
@@ -325,7 +330,7 @@ class _HomeScreenState extends State<HomeScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFFFE66D),
               foregroundColor: Colors.black,
-              side: const BorderSide(color: Colors.black, width: 2),
+              side: BorderSide.none,
               elevation: 0,
             ),
             onPressed: () async {
@@ -357,14 +362,13 @@ class _HomeScreenState extends State<HomeScreen> {
     VoidCallback? onEdit,
     VoidCallback? onDelete,
   }) {
-    final isNeo = _mode == 0;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: isNeo ? const Color(0xFFFFFDF5) : const Color(0xFFE4E9F2),
+        backgroundColor: const Color(0xFFE4E9F2),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(isNeo ? 14 : 22),
-          side: isNeo ? const BorderSide(color: Colors.black, width: 2.5) : BorderSide.none,
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide.none,
         ),
         content: SingleChildScrollView(
           child: Column(
@@ -376,16 +380,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: isNeo ? const Color(0xFFFFE66D) : const Color(0xFF0D9488),
+                    color: const Color(0xFF0D9488),
                     borderRadius: BorderRadius.circular(8),
-                    border: isNeo ? Border.all(color: Colors.black, width: 1.5) : null,
                   ),
                   child: Text(
                     badge,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: isNeo ? Colors.black : Colors.white,
+                      color: Colors.white,
                     ),
                   ),
                 ),
@@ -394,7 +397,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   subInfo,
                   style: TextStyle(
                     fontSize: 13.5,
-                    color: isNeo ? Colors.black87 : const Color(0xFF0F766E),
+                    color: const Color(0xFF0F766E),
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -407,7 +410,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     fontSize: 17,
                     height: 1.45,
                     fontWeight: FontWeight.w600,
-                    color: isNeo ? Colors.black : const Color(0xFF1E293B),
+                    color: const Color(0xFF1E293B),
                   ),
                 ),
               if (imagePath != null && File(imagePath).existsSync()) ...[
@@ -438,20 +441,20 @@ class _HomeScreenState extends State<HomeScreen> {
               },
               child: Text('Edit',
                   style: TextStyle(
-                      color: isNeo ? Colors.black : const Color(0xFF0D9488),
+                      color: const Color(0xFF0D9488),
                       fontWeight: FontWeight.w800)),
             ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text('Close',
-                style: TextStyle(color: isNeo ? Colors.black54 : Colors.blueGrey)),
+                style: const TextStyle(color: Colors.blueGrey)),
           ),
         ],
       ),
     );
   }
 
-  // ==================== CALENDAR MODAL (NEO-BRUTALISM) ====================
+  // ==================== CALENDAR MODAL ====================
 
   void _openCalendarModal() {
     DateTime viewMonth = DateTime(_selectedDate.year, _selectedDate.month);
@@ -471,13 +474,12 @@ class _HomeScreenState extends State<HomeScreen> {
           return Container(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
             decoration: const BoxDecoration(
-              color: Color(0xFFFFFDF5),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              border: Border(
-                top: BorderSide(color: Colors.black, width: 3),
-                left: BorderSide(color: Colors.black, width: 3),
-                right: BorderSide(color: Colors.black, width: 3),
-              ),
+              color: Color(0xFFE4E9F2),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              boxShadow: [
+                BoxShadow(color: Colors.white, offset: Offset(-5, -5), blurRadius: 10),
+                BoxShadow(color: Color(0xFFB8C4D4), offset: Offset(5, 5), blurRadius: 10),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -582,10 +584,10 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDState) => AlertDialog(
-          backgroundColor: const Color(0xFFFFFDF5),
+          backgroundColor: const Color(0xFFE4E9F2),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: Colors.black, width: 2.5),
+            side: BorderSide.none,
           ),
           content: SingleChildScrollView(
             child: Column(
@@ -602,7 +604,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           decoration: BoxDecoration(
                             color: isExpense ? const Color(0xFFFFE66D) : Colors.white,
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.black, width: 2),
+                            border: Border.all(color: Colors.white, width: 1),
                           ),
                           child: const Text('Expense',
                               style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800)),
@@ -619,7 +621,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           decoration: BoxDecoration(
                             color: !isExpense ? const Color(0xFFA8F0C6) : Colors.white,
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.black, width: 2),
+                            border: Border.all(color: Colors.white, width: 1),
                           ),
                           child: const Text('Routine',
                               style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800)),
@@ -650,7 +652,7 @@ class _HomeScreenState extends State<HomeScreen> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFFA8F0C6),
                 foregroundColor: Colors.black,
-                side: const BorderSide(color: Colors.black, width: 2),
+                side: BorderSide.none,
                 elevation: 0,
               ),
               onPressed: () async {
@@ -702,10 +704,10 @@ class _HomeScreenState extends State<HomeScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFFFFFDF5),
+        backgroundColor: const Color(0xFFE4E9F2),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: Colors.black, width: 2.5),
+          side: BorderSide.none,
         ),
         title: const Text('Edit Entry',
             style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 16)),
@@ -732,7 +734,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     decoration: BoxDecoration(
                       color: const Color(0xFFFFE66D),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.black, width: 1.5),
+                      border: Border.all(color: Colors.white, width: 1),
                     ),
                     child: const Text('Set Not Mentioned',
                         style: TextStyle(
@@ -752,7 +754,7 @@ class _HomeScreenState extends State<HomeScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFA8F0C6),
               foregroundColor: Colors.black,
-              side: const BorderSide(color: Colors.black, width: 2),
+              side: BorderSide.none,
               elevation: 0,
             ),
             onPressed: () async {
@@ -797,13 +799,12 @@ class _HomeScreenState extends State<HomeScreen> {
           height: MediaQuery.of(context).size.height * 0.55,
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
           decoration: const BoxDecoration(
-            color: Color(0xFFFFFDF5),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-            border: Border(
-              top: BorderSide(color: Colors.black, width: 3),
-              left: BorderSide(color: Colors.black, width: 3),
-              right: BorderSide(color: Colors.black, width: 3),
-            ),
+            color: Color(0xFFE4E9F2),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            boxShadow: [
+              BoxShadow(color: Colors.white, offset: Offset(-5, -5), blurRadius: 10),
+              BoxShadow(color: Color(0xFFB8C4D4), offset: Offset(5, 5), blurRadius: 10),
+            ],
           ),
           child: Column(
             children: [
@@ -908,6 +909,30 @@ class _HomeScreenState extends State<HomeScreen> {
   // ==================== EDUCATIONAL NOTE ACTIONS & TRASH ====================
 
   JsonMap get _currentEduNode => _eduPath.last;
+
+  bool _containsEduNode(JsonMap parent, JsonMap target) {
+    if (identical(parent, target)) return true;
+    if (parent['type'] != 'folder') return false;
+    return (parent['children'] as List? ?? []).any(
+      (child) => _containsEduNode(child as JsonMap, target),
+    );
+  }
+
+  List<String>? _parentPathForEduNode(
+    JsonMap current,
+    JsonMap target, [
+    List<String> path = const [],
+  ]) {
+    if (current['type'] != 'folder') return null;
+    final nextPath = [...path, '${current['name']}'];
+    for (final child in current['children'] as List? ?? []) {
+      final node = child as JsonMap;
+      if (identical(node, target)) return nextPath;
+      final result = _parentPathForEduNode(node, target, nextPath);
+      if (result != null) return result;
+    }
+    return null;
+  }
 
   Future<void> _createEduNode(String type) async {
     final ctrl = TextEditingController();
@@ -1269,7 +1294,9 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final c in children) {
       final child = c as JsonMap;
       if ('${child['name']}'.toLowerCase() == name.toLowerCase()) {
-        outParent.add(current);
+        outParent
+          ..clear()
+          ..add(current);
         return child;
       }
       if (child['type'] == 'folder') {
@@ -1331,27 +1358,72 @@ class _HomeScreenState extends State<HomeScreen> {
         onCostOperations: (List<JsonMap> ops) async {
           DateTime? lastDate;
           for (final op in ops) {
-            final targetDate = '${op['date'] ?? _dateKey(_selectedDate)}';
             final action = '${op['action'] ?? 'add'}';
-            final dayData = _getDayData(targetDate);
+            final sourceDate = '${op['source_date'] ?? op['date'] ?? _dateKey(_selectedDate)}';
+            final targetDate = '${op['target_date'] ?? op['date'] ?? sourceDate}';
+            if (action == 'delete' || action == 'move' || action == 'copy') {
+              var sourceType = '${op['source_type'] ?? 'expenses'}';
+              if (sourceType == 'expense') sourceType = 'expenses';
+              if (sourceType == 'routine') sourceType = 'routines';
+              if (sourceType != 'expenses' && sourceType != 'routines') continue;
+              final sourceList = _getDayData(sourceDate)[sourceType];
+              final sourceName = '${op['source_name'] ?? ''}'.trim().toLowerCase();
+              if (sourceList is! List || sourceName.isEmpty) continue;
 
-            final newRoutines = (op['routines'] as List? ?? [])
-                .map((e) => _deepMutable(e) as JsonMap)
-                .toList();
-            final newExpenses = (op['expenses'] as List? ?? [])
-                .map((e) => _deepMutable(e) as JsonMap)
-                .toList();
+              var sourceIndex = sourceList.indexWhere((entry) {
+                final item = entry as Map;
+                final category = '${item['category'] ?? ''}'.trim();
+                final detail = '${item['item'] ?? item['text'] ?? ''}'.trim();
+                final searchable = [
+                  item['category'],
+                  item['item'],
+                  item['text'],
+                  '$category $detail'.trim(),
+                ].where((value) => value != null && '$value'.trim().isNotEmpty);
+                return searchable.any((value) => '$value'.trim().toLowerCase() == sourceName);
+              });
+              if (sourceIndex < 0) continue;
 
-            if (action == 'replace') {
-              dayData['routines'] = newRoutines;
-              dayData['expenses'] = newExpenses;
+              final sourceItem = sourceList[sourceIndex] as JsonMap;
+              if (action == 'delete') {
+                _costTrash.insert(0, {
+                  'date': sourceDate,
+                  'type': sourceType,
+                  'item': _deepMutable(sourceItem),
+                });
+                sourceList.removeAt(sourceIndex);
+              } else {
+                var targetType = '${op['target_type'] ?? sourceType}';
+                if (targetType == 'expense') targetType = 'expenses';
+                if (targetType == 'routine') targetType = 'routines';
+                if (targetType != 'expenses' && targetType != 'routines') continue;
+                final targetList = _getDayData(targetDate)[targetType] as List;
+                targetList.add(_deepMutable(sourceItem));
+                if (action == 'move') sourceList.removeAt(sourceIndex);
+              }
+              _costNotes[sourceDate] = _getDayData(sourceDate);
+              _costNotes[targetDate] = _getDayData(targetDate);
+              lastDate = DateTime.tryParse(targetDate) ?? DateTime.tryParse(sourceDate);
             } else {
-              (dayData['routines'] as List).addAll(newRoutines);
-              (dayData['expenses'] as List).addAll(newExpenses);
+              final targetDate = '${op['date'] ?? _dateKey(_selectedDate)}';
+              final dayData = _getDayData(targetDate);
+              final newRoutines = (op['routines'] as List? ?? [])
+                  .map((e) => _deepMutable(e) as JsonMap)
+                  .toList();
+              final newExpenses = (op['expenses'] as List? ?? [])
+                  .map((e) => _deepMutable(e) as JsonMap)
+                  .toList();
+              if (action == 'replace') {
+                dayData['routines'] = newRoutines;
+                dayData['expenses'] = newExpenses;
+              } else {
+                (dayData['routines'] as List).addAll(newRoutines);
+                (dayData['expenses'] as List).addAll(newExpenses);
+              }
+              _costNotes[targetDate] = dayData;
+              final p = DateTime.tryParse(targetDate);
+              if (p != null) lastDate = p;
             }
-            _costNotes[targetDate] = dayData;
-            final p = DateTime.tryParse(targetDate);
-            if (p != null) lastDate = p;
           }
           await _saveCostData();
           if (mounted && lastDate != null) {
@@ -1448,6 +1520,29 @@ class _HomeScreenState extends State<HomeScreen> {
             }
             await _saveEduData();
             if (mounted) setState(() => _eduPath = newPath);
+          } else if (mode == 'delete_edu') {
+            final sourceName = '${ai['source_name'] ?? ''}'.trim();
+            if (sourceName.isEmpty) return;
+            final parentRef = <JsonMap>[];
+            final targetNode = _findNodeByNameRecursive(_eduRoot, sourceName, parentRef);
+            if (targetNode == null || parentRef.isEmpty) return;
+            final parent = parentRef.single;
+            final parentPathNames =
+                _parentPathForEduNode(_eduRoot, targetNode) ?? <String>['Home'];
+            (parent['children'] as List).remove(targetNode);
+            _eduTrash.insert(0, {
+              'kind': 'node',
+              'parentPathNames': parentPathNames,
+              'data': targetNode,
+            });
+            await _saveEduData();
+            if (mounted) {
+              setState(() {
+                if (_eduPath.any((node) => identical(node, targetNode))) {
+                  _eduPath = [_eduRoot];
+                }
+              });
+            }
           } else if (mode == 'move_edu' || mode == 'copy_edu') {
             final sourceName = '${ai['source_name'] ?? ''}'.trim();
             final destPathNames =
@@ -1461,6 +1556,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 final destFolder = destPath.last;
                 if (destFolder['type'] == 'folder') {
                   if (mode == 'move_edu') {
+                    if (_containsEduNode(targetNode, destFolder)) {
+                      _showToast('A folder cannot be moved into itself');
+                      return;
+                    }
                     (parentRef.first['children'] as List).remove(targetNode);
                     (destFolder['children'] as List).add(targetNode);
                   } else {
@@ -1484,19 +1583,15 @@ class _HomeScreenState extends State<HomeScreen> {
     return TextField(
       controller: ctrl,
       keyboardType: isNumber ? TextInputType.number : TextInputType.text,
-      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w600, fontSize: 14),
+      style: const TextStyle(color: Color(0xFF1E293B), fontSize: 14),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(color: Colors.black38),
+        hintStyle: const TextStyle(color: Colors.blueGrey),
         filled: true,
-        fillColor: Colors.white,
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Colors.black, width: 2),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Colors.black, width: 2.5),
+        fillColor: Colors.white.withValues(alpha: 0.7),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide.none,
         ),
       ),
     );
@@ -1520,9 +1615,16 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final isCost = _mode == 0;
-    return Scaffold(
-      backgroundColor: isCost ? const Color(0xFFFFFDF5) : const Color(0xFFE4E9F2),
-      body: SafeArea(
+    return PopScope(
+      canPop: _mode != 1 || _eduPath.length <= 1,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _mode == 1 && _eduPath.length > 1) {
+          setState(() => _eduPath.removeLast());
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFE4E9F2),
+        body: SafeArea(
         child: Stack(
           children: [
             Column(
@@ -1530,13 +1632,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: isCost
-                      ? NeoBox(
+                      ? NeuBox(
                           color: Colors.white,
                           padding: const EdgeInsets.all(4),
                           child: Row(
                             children: [
-                              _neoTab(0, 'Cost Note'),
-                              _neoTab(1, 'Educational Note'),
+                              _neuTab(0, 'Cost Note'),
+                              _neuTab(1, 'Educational Note'),
                             ],
                           ),
                         )
@@ -1623,31 +1725,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _neoTab(int idx, String label) {
-    final active = _mode == idx;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _mode = idx),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: active ? const Color(0xFFFFE66D) : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: active ? Border.all(color: Colors.black, width: 2) : null,
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: active ? FontWeight.w900 : FontWeight.w600,
-              color: Colors.black,
-            ),
-          ),
         ),
       ),
     );
@@ -1678,7 +1755,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==================== NEO-BRUTALISM COST VIEW ====================
+  // ==================== COST VIEW ====================
 
   Widget _buildCostView() {
     final key = _dateKey(_selectedDate);
@@ -1785,7 +1862,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   decoration: BoxDecoration(
                                     color: const Color(0xFFA8F0C6),
                                     borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: Colors.black, width: 1.5),
+                                    border: Border.all(color: Colors.white, width: 1),
                                   ),
                                   child: Text(cat,
                                       style: const TextStyle(
@@ -1852,7 +1929,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   decoration: BoxDecoration(
                                     color: const Color(0xFFFFE66D),
                                     borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: Colors.black, width: 1.5),
+                                    border: Border.all(color: Colors.white, width: 1),
                                   ),
                                   child: Text(cat,
                                       style: const TextStyle(
@@ -1880,7 +1957,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF64DFDF),
                                       borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: Colors.black, width: 1.5),
+                                      border: Border.all(color: Colors.white, width: 1),
                                     ),
                                     child: Text('৳$amt',
                                         style: const TextStyle(
@@ -2013,61 +2090,150 @@ class _HomeScreenState extends State<HomeScreen> {
     final unpinned = children.where((c) => (c as Map)['pinned'] != true).toList();
     final sorted = [...pinned, ...unpinned];
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 95),
-      itemCount: sorted.length,
-      itemBuilder: (_, idx) {
-        final node = sorted[idx] as JsonMap;
-        final isFolder = node['type'] == 'folder';
-        final isPinned = node['pinned'] == true;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: GestureDetector(
-            onTap: () => setState(() => _eduPath.add(node)),
-            child: NeuBox(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              borderRadius: 14,
-              child: Row(
-                children: [
-                  Icon(
-                    isFolder ? Icons.folder_rounded : Icons.description_rounded,
-                    color: isFolder ? const Color(0xFF0D9488) : const Color(0xFF3B82F6),
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '${node['name']}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF1E293B)),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () => _togglePinEduNode(node),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Icon(
-                        isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                        size: 17,
-                        color: isPinned ? const Color(0xFF0D9488) : Colors.blueGrey,
+    return SizedBox(
+      height: 190,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        scrollDirection: Axis.horizontal,
+        itemCount: sorted.length,
+        itemBuilder: (_, idx) {
+          final node = sorted[idx] as JsonMap;
+          final isFolder = node['type'] == 'folder';
+          final isPinned = node['pinned'] == true;
+          return Padding(
+            padding: const EdgeInsets.only(right: 12, bottom: 8),
+            child: GestureDetector(
+              onTap: () {
+                if (isFolder) {
+                  setState(() => _eduPath.add(node));
+                } else {
+                  _openEduFile(node);
+                }
+              },
+              child: NeuBox(
+                padding: const EdgeInsets.all(14),
+                borderRadius: 18,
+                child: SizedBox(
+                  width: 185,
+                  height: 145,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            isFolder ? Icons.folder_rounded : Icons.description_rounded,
+                            color:
+                                isFolder ? const Color(0xFF0D9488) : const Color(0xFF3B82F6),
+                            size: 23,
+                          ),
+                          const Spacer(),
+                          GestureDetector(
+                            onTap: () => _togglePinEduNode(node),
+                            child: Icon(
+                              isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                              size: 18,
+                              color: isPinned ? const Color(0xFF0D9488) : Colors.blueGrey,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          GestureDetector(
+                            onTap: () => _moveEduNodeToTrash(node),
+                            child: const Icon(Icons.close, size: 18, color: Colors.blueGrey),
+                          ),
+                        ],
                       ),
-                    ),
+                      const Spacer(),
+                      Text(
+                        '${node['name']}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                    ],
                   ),
-                  GestureDetector(
-                    onTap: () => _moveEduNodeToTrash(node),
-                    child: const Padding(
-                      padding: EdgeInsets.only(left: 4),
-                      child: Icon(Icons.close, size: 17, color: Colors.blueGrey),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openEduFile(JsonMap note) {
+    final items = note['items'] as List? ?? [];
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (detailContext) => Scaffold(
+          backgroundColor: const Color(0xFFE4E9F2),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFFE4E9F2),
+            title: Text('${note['name']}'),
+            actions: [
+              IconButton(
+                tooltip: 'Edit note contents',
+                onPressed: () {
+                  Navigator.pop(detailContext);
+                  setState(() => _eduPath.add(note));
+                },
+                icon: const Icon(Icons.edit_rounded),
+              ),
+              IconButton(
+                tooltip: 'Delete note',
+                onPressed: () {
+                  Navigator.pop(detailContext);
+                  _moveEduNodeToTrash(note);
+                },
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            ],
           ),
-        );
-      },
+          body: items.isEmpty
+              ? const Center(
+                  child: Icon(Icons.edit_note_rounded, size: 48, color: Colors.black12),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(20),
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 16),
+                  itemBuilder: (_, idx) {
+                    final item = items[idx] as JsonMap;
+                    final text = '${item['text'] ?? ''}';
+                    final imagePath = item['imagePath'] as String?;
+                    return NeuBox(
+                      borderRadius: 22,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (text.isNotEmpty)
+                            SelectableText(
+                              text,
+                              style: const TextStyle(
+                                fontSize: 17,
+                                height: 1.6,
+                                color: Color(0xFF1E293B),
+                              ),
+                            ),
+                          if (imagePath != null && File(imagePath).existsSync()) ...[
+                            if (text.isNotEmpty) const SizedBox(height: 18),
+                            Image.file(
+                              File(imagePath),
+                              width: MediaQuery.of(context).size.width - 80,
+                              fit: BoxFit.contain,
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ),
     );
   }
 
@@ -2078,57 +2244,122 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Icon(Icons.edit_note_rounded, size: 48, color: Colors.black12),
       );
     }
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 95),
-      itemCount: items.length,
-      itemBuilder: (_, idx) {
-        final item = items[idx] as JsonMap;
-        final imgPath = item['imagePath'] as String?;
-        final txt = '${item['text'] ?? ''}';
-        final hasImg = imgPath != null && File(imgPath).existsSync();
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: GestureDetector(
-            onTap: () => _showFullDetailDialog(
-              title: txt.isEmpty ? 'Image Note' : txt,
-              imagePath: imgPath,
-              onEdit: txt.isNotEmpty ? () => _editEduItem(idx) : null,
-              onDelete: () => _moveEduItemToTrash(idx),
-            ),
-            child: NeuBox(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              borderRadius: 14,
-              child: Row(
-                children: [
-                  if (hasImg)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 8),
-                      child: Icon(Icons.image_rounded, size: 18, color: Color(0xFF0D9488)),
-                    ),
-                  Expanded(
-                    child: Text(
-                      txt.isNotEmpty ? txt : 'Image Attachment',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+    return SizedBox(
+      height: 210,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        itemBuilder: (_, idx) {
+          final item = items[idx] as JsonMap;
+          final imgPath = item['imagePath'] as String?;
+          final txt = '${item['text'] ?? ''}';
+          final hasImg = imgPath != null && File(imgPath).existsSync();
+          return Padding(
+            padding: const EdgeInsets.only(right: 12, bottom: 8),
+            child: GestureDetector(
+              onTap: () => _openEduItem(idx, item),
+              child: NeuBox(
+                padding: const EdgeInsets.all(14),
+                borderRadius: 18,
+                child: SizedBox(
+                  width: 230,
+                  height: 165,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (hasImg)
+                        const Icon(Icons.image_rounded, size: 20, color: Color(0xFF0D9488)),
+                      const Spacer(),
+                      Text(
+                        txt.isNotEmpty ? txt : 'Image Attachment',
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600,
-                          color: Color(0xFF1E293B)),
-                    ),
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                      const Spacer(),
+                      const Align(
+                        alignment: Alignment.centerRight,
+                        child: Icon(Icons.open_in_full_rounded,
+                            size: 17, color: Color(0xFF0D9488)),
+                      ),
+                    ],
                   ),
-                  GestureDetector(
-                    onTap: () => _moveEduItemToTrash(idx),
-                    child: const Padding(
-                      padding: EdgeInsets.only(left: 8),
-                      child: Icon(Icons.close, size: 17, color: Colors.blueGrey),
-                    ),
-                  ),
-                ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openEduItem(int idx, JsonMap item) {
+    final text = '${item['text'] ?? ''}';
+    final imagePath = item['imagePath'] as String?;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (detailContext) => Scaffold(
+          backgroundColor: const Color(0xFFE4E9F2),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFFE4E9F2),
+            title: Text('${_currentEduNode['name']}'),
+            actions: [
+              if (text.isNotEmpty)
+                IconButton(
+                  tooltip: 'Edit note',
+                  onPressed: () {
+                    Navigator.pop(detailContext);
+                    _editEduItem(idx);
+                  },
+                  icon: const Icon(Icons.edit_rounded),
+                ),
+              IconButton(
+                tooltip: 'Delete note',
+                onPressed: () {
+                  Navigator.pop(detailContext);
+                  _moveEduItemToTrash(idx);
+                },
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            ],
+          ),
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: NeuBox(
+                borderRadius: 22,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (text.isNotEmpty)
+                      SelectableText(
+                        text,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          height: 1.6,
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                    if (imagePath != null && File(imagePath).existsSync()) ...[
+                      if (text.isNotEmpty) const SizedBox(height: 18),
+                      Image.file(
+                        File(imagePath),
+                        width: MediaQuery.of(context).size.width - 80,
+                        fit: BoxFit.contain,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -2176,10 +2407,10 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
   bool _isListening = false;
   bool _isProcessing = false;
-  String _eduAiMode = 'bot';
   String _sttLocale = 'bn_BD';
   String _sttBaseText = '';
   String? _cachedWorkingModel;
+  bool _speechReady = false;
 
   @override
   void dispose() {
@@ -2192,33 +2423,33 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   Future<void> _toggleMic() async {
     if (_isProcessing) return;
     if (_isListening) {
-      setState(() => _isListening = false);
       await _stt.stop();
+      if (mounted) setState(() => _isListening = false);
     } else {
       _sttBaseText = _inputCtrl.text.trim();
-      final ok = await _stt.initialize(
-        onStatus: (s) {
-          if ((s == 'done' || s == 'notListening') && mounted && _isListening) {
-            _sttBaseText = _inputCtrl.text.trim();
-            Future.delayed(const Duration(milliseconds: 220), () {
-              if (mounted && _isListening) {
-                _listenChunk();
-              }
-            });
-          }
-        },
-        onError: (_) {
-          if (mounted && _isListening) {
-            _sttBaseText = _inputCtrl.text.trim();
-            Future.delayed(const Duration(milliseconds: 350), () {
-              if (mounted && _isListening) {
-                _listenChunk();
-              }
-            });
-          }
-        },
-      );
-      if (ok) {
+      if (!_speechReady) {
+        _speechReady = await _stt.initialize(
+          onStatus: (s) {
+            if ((s == 'done' || s == 'notListening') && mounted && _isListening) {
+              _sttBaseText = _inputCtrl.text.trim();
+              Future.delayed(const Duration(milliseconds: 160), () {
+                if (mounted && _isListening) _listenChunk();
+              });
+            }
+          },
+          onError: (_) {
+            if (mounted && _isListening) {
+              _sttBaseText = _inputCtrl.text.trim();
+              Future.delayed(const Duration(milliseconds: 250), () {
+                if (mounted && _isListening) {
+                  _listenChunk();
+                }
+              });
+            }
+          },
+        );
+      }
+      if (_speechReady) {
         setState(() => _isListening = true);
         await _listenChunk();
       } else {
@@ -2233,8 +2464,8 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   Future<void> _listenChunk() async {
     await _stt.listen(
       localeId: _sttLocale,
-      listenFor: const Duration(minutes: 5),
-      pauseFor: const Duration(seconds: 10),
+      listenFor: const Duration(minutes: 1),
+      pauseFor: const Duration(seconds: 3),
       listenOptions: SpeechListenOptions(
         listenMode: ListenMode.dictation,
         partialResults: true,
@@ -2253,12 +2484,13 @@ class _AIChatSheetState extends State<_AIChatSheet> {
   }
 
   Future<void> _sendText() async {
-    final txt = _inputCtrl.text.trim();
-    if (txt.isEmpty || _isProcessing) return;
+    if (_isProcessing) return;
     if (_isListening) {
-      setState(() => _isListening = false);
       await _stt.stop();
+      if (mounted) setState(() => _isListening = false);
     }
+    final txt = _inputCtrl.text.trim();
+    if (txt.isEmpty) return;
     _inputCtrl.clear();
     await _callAI(txt);
   }
@@ -2284,17 +2516,14 @@ class _AIChatSheetState extends State<_AIChatSheet> {
     }
   }
 
-  String? _thinkingLevelFor(String model, bool isIntelligent) {
+  String? _thinkingLevelFor(String model) {
     if (model == 'gemini-4-hydrogen') return 'low';
-    if (model == 'gemini-helium' || model == 'gemini-3.5-flash-lite') {
-      return isIntelligent ? 'low' : 'minimal';
-    }
-    return isIntelligent ? 'low' : null;
+    if (model == 'gemini-helium' || model == 'gemini-3.5-flash-lite') return 'minimal';
+    return null;
   }
 
-  Future<String> _callGeminiAPI(
-      String systemPrompt, String userText, bool isIntelligent) async {
-    final timeout = isIntelligent ? const Duration(seconds: 25) : const Duration(seconds: 12);
+  Future<String> _callGeminiAPI(String systemPrompt, String userText) async {
+    const timeout = Duration(seconds: 12);
     final key = widget.apiKey.trim();
 
     final List<String> tryOrder = [];
@@ -2308,10 +2537,10 @@ class _AIChatSheetState extends State<_AIChatSheet> {
       Future<http.Response> sendReq(bool withThinking) {
         final JsonMap genConfig = {
           'responseMimeType': 'application/json',
-          'maxOutputTokens': isIntelligent ? 4096 : 1536,
+          'maxOutputTokens': 1536,
         };
         if (withThinking) {
-          final lvl = _thinkingLevelFor(model, isIntelligent);
+          final lvl = _thinkingLevelFor(model);
           if (lvl != null) {
             genConfig['thinkingConfig'] = {'thinkingLevel': lvl};
           }
@@ -2391,8 +2620,6 @@ class _AIChatSheetState extends State<_AIChatSheet> {
 
     try {
       final now = DateTime.now();
-      final isIntelligent = widget.isEduMode && _eduAiMode == 'intelligent';
-
       String prompt;
       if (!widget.isEduMode) {
         prompt = '''
@@ -2411,8 +2638,9 @@ STRICT RULES:
    - "রাতে"/night -> "09:00 PM"
    - Specific time (e.g. "৩টায়") -> "03:00 PM"
    - If user does NOT mention time or time-of-day, set "time": "Not Mentioned".
-3. MULTI-DATE & UPDATE: Return one object in "operations" per date. To update an existing item on a date, use "action": "replace" and return the complete updated "routines" & "expenses" lists for that date.
-4. QUESTIONS: For questions/summaries, set "operations": [] and write a direct, concise answer in "reply".
+3. UPDATE: Use "replace" only when changing the complete lists for a date.
+4. MANAGING SAVED ITEMS: For remove, move, or copy requests, use "action": "delete", "move", or "copy". Identify the exact existing item using "source_date", "source_type" ("expenses" or "routines"), and "source_name" matching its category, item, or text. For move/copy, set "target_date" and optionally "target_type".
+5. QUESTIONS: For questions/summaries, set "operations": [] and write a direct, concise answer in "reply".
 
 Respond ONLY with valid JSON:
 {
@@ -2420,7 +2648,12 @@ Respond ONLY with valid JSON:
   "operations": [
     {
       "date": "YYYY-MM-DD",
-      "action": "add" | "replace",
+      "action": "add" | "replace" | "delete" | "move" | "copy",
+      "source_date": "YYYY-MM-DD",
+      "source_type": "expenses",
+      "source_name": "exact saved item name",
+      "target_date": "YYYY-MM-DD",
+      "target_type": "expenses",
       "routines": [{"time": "Not Mentioned", "category": "...", "text": "..."}],
       "expenses": [{"time": "Not Mentioned", "category": "Grill", "item": "", "amount": 0}]
     }
@@ -2430,27 +2663,19 @@ Respond ONLY with valid JSON:
       } else {
         final currentPathNames = widget.eduPath.map((e) => e['name']).join(' > ');
         final cleanTree = _sanitizeEduForPrompt(widget.eduRoot);
-        final modeGuidance = isIntelligent
-            ? '''
-INTELLIGENT MODE:
-- For any topic question, provide a DIRECT, ACCURATE, INFORMATIVE, cleanly structured answer (bullet points, formulas/examples where useful) in "reply" with ZERO filler/fluff.
-- If user asks to answer/explain AND save to a folder/note, put the concise explanation in "reply" AND set "mode": "add_edu" with "target_path" and "new_items".
-'''
-            : '';
-
         prompt = '''
 You are a fast AI study assistant managing nested folders and notes.
 Current opened path: $currentPathNames
 Notes tree: ${jsonEncode(cleanTree)}
-$modeGuidance
 Modes:
 1. "add_edu": Summarize into short bullet points in "new_items": ["..."]. Set "target_path": ["Folder", "Note"] (excluding "Home"; leave [] to save in current path).
 2. "move_edu" or "copy_edu": Set "source_name": "exact name of file/folder" and "destination_path": ["TargetFolder"].
-3. "answer": Answer questions or summarize notes directly in "reply".
+3. "delete_edu": Move the exact named file/folder into the recycle bin. Set "source_name" to its exact name.
+4. "answer": Answer questions or summarize notes directly in "reply".
 
 Respond ONLY with valid JSON:
 {
-  "mode": "add_edu" | "move_edu" | "copy_edu" | "answer",
+  "mode": "add_edu" | "move_edu" | "copy_edu" | "delete_edu" | "answer",
   "target_path": [],
   "new_items": [],
   "source_name": "",
@@ -2460,7 +2685,7 @@ Respond ONLY with valid JSON:
 ''';
       }
 
-      final rawReply = await _callGeminiAPI(prompt, userText, isIntelligent);
+      final rawReply = await _callGeminiAPI(prompt, userText);
       final ai = _parseJsonSafely(rawReply);
       final reply = '${ai['reply'] ?? 'Done.'}';
 
@@ -2508,7 +2733,6 @@ Respond ONLY with valid JSON:
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final isNeo = !widget.isEduMode;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -2516,15 +2740,12 @@ Respond ONLY with valid JSON:
         height: MediaQuery.of(context).size.height * 0.62,
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         decoration: BoxDecoration(
-          color: isNeo ? const Color(0xFFFFFDF5) : const Color(0xFFE4E9F2),
+          color: const Color(0xFFE4E9F2),
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: isNeo
-              ? const Border(
-                  top: BorderSide(color: Colors.black, width: 3),
-                  left: BorderSide(color: Colors.black, width: 3),
-                  right: BorderSide(color: Colors.black, width: 3),
-                )
-              : null,
+          boxShadow: const [
+            BoxShadow(color: Colors.white, offset: Offset(-5, -5), blurRadius: 10),
+            BoxShadow(color: Color(0xFFB8C4D4), offset: Offset(5, 5), blurRadius: 10),
+          ],
         ),
         child: Column(
           children: [
@@ -2535,10 +2756,10 @@ Respond ONLY with valid JSON:
                   children: [
                     Text(
                       widget.isEduMode ? 'Study AI' : 'Cost AI',
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w900,
-                        color: isNeo ? Colors.black : const Color(0xFF0D9488),
+                        color: Color(0xFF0D9488),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -2548,11 +2769,8 @@ Respond ONLY with valid JSON:
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
-                          color: isNeo
-                              ? const Color(0xFFFFE66D)
-                              : Colors.white.withValues(alpha: 0.7),
+                          color: Colors.white.withValues(alpha: 0.7),
                           borderRadius: BorderRadius.circular(8),
-                          border: isNeo ? Border.all(color: Colors.black, width: 1.5) : null,
                         ),
                         child: Text(
                           _sttLocale == 'bn_BD' ? 'BN' : 'EN',
@@ -2563,20 +2781,9 @@ Respond ONLY with valid JSON:
                     ),
                   ],
                 ),
-                if (widget.isEduMode)
-                  NeuBox(
-                    padding: const EdgeInsets.all(3),
-                    borderRadius: 16,
-                    child: Row(
-                      children: [
-                        _aiModeChip('bot', 'Bot'),
-                        _aiModeChip('intelligent', 'Intelligent'),
-                      ],
-                    ),
-                  ),
                 IconButton(
                   icon: Icon(Icons.close,
-                      size: 20, color: isNeo ? Colors.black : const Color(0xFF1E293B)),
+                      size: 20, color: const Color(0xFF1E293B)),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -2598,32 +2805,20 @@ Respond ONLY with valid JSON:
                         maxWidth: MediaQuery.of(context).size.width * 0.8,
                       ),
                       decoration: BoxDecoration(
-                        color: isNeo
-                            ? (isUser ? const Color(0xFFFFE66D) : Colors.white)
-                            : (isUser ? const Color(0xFF0D9488) : const Color(0xFFE4E9F2)),
-                        borderRadius: BorderRadius.circular(isNeo ? 10 : 16),
-                        border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
-                        boxShadow: isNeo
-                            ? const [BoxShadow(color: Colors.black, offset: Offset(2, 2))]
-                            : const [
-                                BoxShadow(
-                                    color: Colors.white,
-                                    offset: Offset(-3, -3),
-                                    blurRadius: 6),
-                                BoxShadow(
-                                    color: Color(0xFFB8C4D4),
-                                    offset: Offset(3, 3),
-                                    blurRadius: 6),
-                              ],
+                        color: isUser ? const Color(0xFF0D9488) : const Color(0xFFE4E9F2),
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.white, offset: Offset(-3, -3), blurRadius: 6),
+                          BoxShadow(
+                              color: Color(0xFFB8C4D4), offset: Offset(3, 3), blurRadius: 6),
+                        ],
                       ),
                       child: SelectableText(
                         m['text'] ?? '',
                         style: TextStyle(
                           fontSize: 13.5,
-                          fontWeight: isNeo ? FontWeight.w600 : FontWeight.w500,
-                          color: isNeo
-                              ? Colors.black
-                              : (isUser ? Colors.white : const Color(0xFF1E293B)),
+                          fontWeight: FontWeight.w500,
+                          color: isUser ? Colors.white : const Color(0xFF1E293B),
                         ),
                       ),
                     ),
@@ -2636,7 +2831,7 @@ Respond ONLY with valid JSON:
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: LinearProgressIndicator(
                   minHeight: 3,
-                  color: isNeo ? Colors.black : const Color(0xFF0D9488),
+                  color: const Color(0xFF0D9488),
                   backgroundColor: Colors.transparent,
                 ),
               ),
@@ -2650,14 +2845,11 @@ Respond ONLY with valid JSON:
                     height: 44,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: _isListening
-                          ? const Color(0xFFFF5E7E)
-                          : (isNeo ? const Color(0xFF64DFDF) : const Color(0xFF0D9488)),
-                      border: isNeo ? Border.all(color: Colors.black, width: 2) : null,
+                      color: _isListening ? const Color(0xFFFF5E7E) : const Color(0xFF0D9488),
                     ),
                     child: Icon(
                       _isListening ? Icons.stop_rounded : Icons.mic_rounded,
-                      color: isNeo ? Colors.black : Colors.white,
+                      color: Colors.white,
                       size: 22,
                     ),
                   ),
@@ -2668,27 +2860,21 @@ Respond ONLY with valid JSON:
                     controller: _inputCtrl,
                     minLines: 1,
                     maxLines: 3,
-                    style: TextStyle(
-                        color: isNeo ? Colors.black : const Color(0xFF1E293B), fontSize: 14),
+                    style: const TextStyle(color: Color(0xFF1E293B), fontSize: 14),
                     decoration: InputDecoration(
                       hintText: _isListening ? 'Listening...' : 'Type or speak...',
-                      hintStyle:
-                          TextStyle(color: isNeo ? Colors.black38 : Colors.blueGrey.shade300),
+                      hintStyle: TextStyle(color: Colors.blueGrey.shade300),
                       filled: true,
-                      fillColor: isNeo ? Colors.white : Colors.white.withValues(alpha: 0.7),
+                      fillColor: Colors.white.withValues(alpha: 0.7),
                       contentPadding:
                           const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
-                        borderSide: isNeo
-                            ? const BorderSide(color: Colors.black, width: 2)
-                            : BorderSide.none,
+                        borderRadius: BorderRadius.circular(20),
+                        borderSide: BorderSide.none,
                       ),
                       focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(isNeo ? 10 : 20),
-                        borderSide: isNeo
-                            ? const BorderSide(color: Colors.black, width: 2.5)
-                            : BorderSide.none,
+                        borderRadius: BorderRadius.circular(20),
+                        borderSide: BorderSide.none,
                       ),
                     ),
                     onSubmitted: (_) => _sendText(),
@@ -2696,8 +2882,7 @@ Respond ONLY with valid JSON:
                 ),
                 const SizedBox(width: 8),
                 IconButton(
-                  icon: Icon(Icons.send_rounded,
-                      color: isNeo ? Colors.black : const Color(0xFF0D9488)),
+                  icon: const Icon(Icons.send_rounded, color: Color(0xFF0D9488)),
                   onPressed: _sendText,
                 ),
               ],
@@ -2708,30 +2893,9 @@ Respond ONLY with valid JSON:
     );
   }
 
-  Widget _aiModeChip(String id, String label) {
-    final active = _eduAiMode == id;
-    return GestureDetector(
-      onTap: () => setState(() => _eduAiMode = id),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: active ? const Color(0xFF0D9488) : Colors.transparent,
-          borderRadius: BorderRadius.circular(13),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: active ? Colors.white : const Color(0xFF475569),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
-// ==================== NEO-BRUTALISM & NEUMORPHISM WIDGETS ====================
+// ==================== NEUMORPHISM WIDGETS ====================
 
 class NeoBox extends StatelessWidget {
   final Widget child;
@@ -2754,13 +2918,9 @@ class NeoBox extends StatelessWidget {
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: Colors.black, width: 2.5),
         boxShadow: const [
-          BoxShadow(
-            color: Colors.black,
-            offset: Offset(4, 4),
-            blurRadius: 0,
-          ),
+          BoxShadow(color: Colors.white, offset: Offset(-5, -5), blurRadius: 10),
+          BoxShadow(color: Color(0xFFB8C4D4), offset: Offset(5, 5), blurRadius: 10),
         ],
       ),
       child: child,
