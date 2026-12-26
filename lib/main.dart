@@ -2930,12 +2930,14 @@ class NeoBox extends StatelessWidget {
 
 class NeuBox extends StatelessWidget {
   final Widget child;
+  final Color color;
   final EdgeInsetsGeometry padding;
   final double borderRadius;
 
   const NeuBox({
     super.key,
     required this.child,
+    this.color = const Color(0xFFE4E9F2),
     this.padding = const EdgeInsets.all(14),
     this.borderRadius = 16,
   });
@@ -2945,7 +2947,7 @@ class NeuBox extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: const Color(0xFFE4E9F2),
+        color: color,
         borderRadius: BorderRadius.circular(borderRadius),
         boxShadow: const [
           BoxShadow(
